@@ -278,15 +278,14 @@ void* populate_arch(dynarec_arm_t* dyn, void* p, size_t tot_sz)
 // NZCV V
 #define NZCV_V      28
 
-#if defined(BOX64EC)
+#if defined(BOX64EC) || defined(_WIN32)
 typedef ARM64_NT_CONTEXT arm_signal_context_t;
 #define PSTATE(p)   ((p)->Cpsr)
-#elif !defined(_WIN32) // TODO: Implemented this for Win32
+#else
 typedef ucontext_t arm_signal_context_t;
 #define PSTATE(p)   ((p)->uc_mcontext.pstate)
 #endif
 
-#if defined(BOX64EC) || !defined(_WIN32)
 void adjust_arch(dynablock_t* db, x64emu_t* emu, arm_signal_context_t* p, uintptr_t x64pc)
 {
     if(!db->arch_size || !db->arch)
@@ -356,7 +355,7 @@ void adjust_arch(dynablock_t* db, x64emu_t* emu, arm_signal_context_t* p, uintpt
             CONDITIONAL_SET_FLAG(PSTATE(p)&(1<<NZCV_V), F_PF);
         }
     }
-#ifdef BOX64EC
+#ifdef _WIN32
     // the NEON registers are part of the context
     struct { __uint128_t* vregs; } fpsimd_ec = { (__uint128_t*)p->V }, *fpsimd = &fpsimd_ec;
 #else
@@ -428,7 +427,6 @@ void adjust_arch(dynablock_t* db, x64emu_t* emu, arm_signal_context_t* p, uintpt
     }
     dynarec_log_prefix(0, LOG_INFO, "\n");
 }
-#endif
 
 int arch_unaligned(dynablock_t* db, uintptr_t x64pc)
 {
