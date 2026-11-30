@@ -756,7 +756,9 @@ uintptr_t dynarec64_00(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nin
             INST_NAME("CMP EAX, Id");
             SETFLAGS(X_ALL, SF_SET_PENDING);
             i64 = F32S;
-            if(i64) {
+            if(i64 > 0 && i64 < 0x1000) {
+                emit_cmp32_c(dyn, ninst, rex, xRAX, i64, x2, x3, x4, x5);
+            } else if(i64) {
                 MOV64xw(x2, i64);
                 emit_cmp32(dyn, ninst, rex, xRAX, x2, x3, x4, x5);
             } else
@@ -1458,7 +1460,9 @@ uintptr_t dynarec64_00(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nin
                     SETFLAGS(X_ALL, SF_SET_PENDING);
                     GETED((opcode==0x81)?4:1);
                     if(opcode==0x81) i64 = F32S; else i64 = F8S;
-                    if(i64) {
+                    if(i64 > 0 && i64 < 0x1000) {
+                        emit_cmp32_c(dyn, ninst, rex, ed, i64, x2, x3, x4, x5);
+                    } else if(i64) {
                         MOV64xw(x2, i64);
                         emit_cmp32(dyn, ninst, rex, ed, x2, x3, x4, x5);
                     } else
