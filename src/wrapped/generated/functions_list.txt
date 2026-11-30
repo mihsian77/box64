@@ -779,6 +779,7 @@
 #() UFpup
 #() UFpUU
 #() UFppi
+#() UFppp
 #() UFbCC
 #() UFbCu
 #() UFbCp
@@ -3750,6 +3751,7 @@
 #() iFpLpppupup
 #() iFpLppppppp
 #() iFppiiiiiii
+#() iFppiipiiip
 #() iFppipiiipi
 #() iFppippippp
 #() iFppuLLpupp
@@ -4017,6 +4019,7 @@
 #() pFEppiiLpppip
 #() pFEppuiipuuii
 #() pFEpppppppppp
+#() pFpiiiiiiippp
 #() pFpupppppuuuu
 #() pFpppppppuipp
 #() pFppppppppppp
@@ -5543,11 +5546,11 @@ wrappedlibasound:
   - snd_mixer_elem_new
 - iFppupp:
   - snd_pcm_hook_add
-wrappedlibavcodec58:
-wrappedlibavformat58:
+wrappedlibavcodec62:
+wrappedlibavformat62:
 - pFpiipppp:
   - avio_alloc_context
-wrappedlibavutil56:
+wrappedlibavutil60:
 - vFp:
   - av_log_set_callback
 - pFl:
@@ -6754,6 +6757,8 @@ wrappedlibssl3:
   - SSL_callback_ctrl
 - iFlpppp:
   - SSL_get_ex_new_index
+wrappedlibswresample6:
+wrappedlibswscale9:
 wrappedlibtasn1:
 wrappedlibtiff5:
 - vFppV:
