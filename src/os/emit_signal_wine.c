@@ -22,6 +22,10 @@
 
 #endif
 
+#ifndef BOX64EC
+void Box64Wow64RaiseTrap(x64emu_t* emu, int code);
+#endif
+
 void EmitSignal(x64emu_t* emu, int sig, void* addr, int code)
 {
 #ifdef BOX64EC
@@ -66,6 +70,10 @@ void EmitSignal(x64emu_t* emu, int sig, void* addr, int code)
 #else
     EXCEPTION_RECORD rec;
 
+    if (sig == X64_SIGTRAP && code == 3) {
+        Box64Wow64RaiseTrap(emu, code);
+        return;
+    }
     switch (sig) {
         case X64_SIGILL:
             printf_log(LOG_DEBUG, "SIGILL at %p with code %d\n", addr, code);
@@ -140,13 +148,10 @@ void EmuInt3(void* opaque, void* addr)
     rec.NumberParameters = 1;
     Box64EC_RaiseGuestException(&rec);
 #else
-    EXCEPTION_RECORD rec;
-
-    rec.ExceptionCode = STATUS_BREAKPOINT;
-    rec.ExceptionFlags = 0;
-    rec.ExceptionRecord = NULL;
-    rec.ExceptionAddress = addr;
-    rec.NumberParameters = 0;
-    RtlRaiseException(&rec);
+    x64emu_t* emu = opaque;
+    /* Keep EIP after INT3: Wow64RaiseException adjusts the exception address
+     * and the guest dispatcher adjusts the saved EIP exactly once. */
+    R_RIP = *(uintptr_t*)addr;
+    Box64Wow64RaiseTrap(emu, 3);
 #endif
 }
