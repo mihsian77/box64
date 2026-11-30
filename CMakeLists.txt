@@ -887,6 +887,7 @@ set(WRAPPEDS
 endif()
 if(ANDROID)
     list(APPEND WRAPPEDS
+        "${BOX64_ROOT}/src/wrapped/wrappedlibaaudio.c"
         "${BOX64_ROOT}/src/wrapped/wrappedandroidshmem.c"
         "${BOX64_ROOT}/src/wrapped/wrappedandroidsysvshm.c"
         "${BOX64_ROOT}/src/wrapped/wrappedandroidspawn.c"

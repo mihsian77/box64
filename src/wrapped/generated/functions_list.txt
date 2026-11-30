@@ -1271,6 +1271,7 @@
 #() iFpild
 #() iFpiLL
 #() iFpipi
+#() iFpipI
 #() iFpipu
 #() iFpipL
 #() iFpipp
@@ -5521,6 +5522,10 @@ wrappedldapr:
 wrappedldlinux:
 - pFp:
   - __tls_get_addr
+wrappedlibaaudio:
+- vFppp:
+  - AAudioStreamBuilder_setDataCallback
+  - AAudioStreamBuilder_setErrorCallback
 wrappedlibasound:
 - iFp:
   - snd_dlclose

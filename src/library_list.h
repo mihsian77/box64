@@ -436,6 +436,7 @@ GO("libblas.so", libblas)
 GO("liblapack.so.3", liblapack)
 GO("liblapack.so", liblapack)
 #ifdef ANDROID
+GO("libaaudio.so", libaaudio)
 GO("libandroid-shmem.so", androidshmem)
 GO("libandroid-sysvshm.so", androidsysvshm)
 GO("libandroid-spawn.so", androidspawn)
