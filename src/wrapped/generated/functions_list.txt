@@ -4267,6 +4267,9 @@
 #() iFEpuvvppp -> iFEpuppp
 wrappedalure:
 wrappedalut:
+wrappedandroidshmem:
+wrappedandroidspawn:
+wrappedandroidsysvshm:
 wrappedanl:
 wrappedatk:
 - vFp:
