@@ -1245,6 +1245,7 @@
 #() iFuppp
 #() iFllpp
 #() iFlpup
+#() iFLpLi
 #() iFLpLp
 #() iFLppp
 #() iFpcLp
@@ -1990,6 +1991,7 @@
 #() iFuppip
 #() iFuppLp
 #() iFupppp
+#() iFLpiii
 #() iFLppip
 #() iFLpppp
 #() iFpciUU
@@ -4272,6 +4274,7 @@
 #() iFEpuvvppp -> iFEpuppp
 wrappedalure:
 wrappedalut:
+wrappedandroid:
 wrappedandroidshmem:
 wrappedandroidspawn:
 wrappedandroidsysvshm:
