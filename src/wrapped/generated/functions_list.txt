@@ -871,7 +871,6 @@
 #() pFEup
 #() pFEuV
 #() pFEuA
-#() pFELL
 #() pFEpi
 #() pFEpu
 #() pFEpL
@@ -1181,7 +1180,6 @@
 #() iFEpuV
 #() iFEpUi
 #() iFEpLi
-#() iFEpLL
 #() iFEpLp
 #() iFEppi
 #() iFEppd
@@ -4248,10 +4246,8 @@
 #!defined(NOALIGN) iFEipipp
 #defined(ANDROID) iFipiipippi
 #!defined(STATICBUILD) lFiN
-#!defined(STATICBUILD) vFEpL
 #!defined(STATICBUILD) iFlip
 #!defined(STATICBUILD) iFLLi
-#!defined(STATICBUILD) vFEpLL
 #!defined(STATICBUILD) iFLLii
 #!defined(STATICBUILD) WFpLLu
 #!defined(STATICBUILD) pFpLiS

@@ -42,7 +42,7 @@ typedef struct {
 
 #define CREATE_VALIST_FROM_VAARG(STACK, SCRATCH, N) \
   va_list sysv_varargs;                             \
-  sysv_varargs->gp_offset=(6-(((N)<6)?(N):6))*8;    \
+  sysv_varargs->gp_offset=(((N)<6)?(N):6)*8;        \
   sysv_varargs->fp_offset=(6*8);                    \
   sysv_varargs->reg_save_area=(SCRATCH);            \
   sysv_varargs->overflow_arg_area=(STACK);          \
@@ -329,6 +329,7 @@ typedef struct my_x64_user_s
   unsigned long long int	u_debugreg [8];
 } my_x64_user_t;
 
+extern my_x64_user_t* my_private_x64; // current for this process
 
 /* FTSENT layout difference between x86_64 and other architectures:
  * - On x86_64: nlink_t is 8 bytes
