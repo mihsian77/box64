@@ -48,4 +48,3 @@ jobs:
           name: box64-bionic-${{ github.sha }}
           path: build/box64
           retention-days: 30
-</content>
