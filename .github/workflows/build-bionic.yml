@@ -14,26 +14,32 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
-      - uses: android-actions/setup-android@v3
-
-      - name: Install NDK
-        run: sdkmanager "ndk;29.0.14206865"
+      # runner 预装了多个 NDK, 直接拿最新的用, 不走 sdkmanager 下载。
+      # 版本可能与沙箱锁的 r29 不一致, 构建日志里会打出来, 便于核对。
+      - name: Resolve NDK
+        run: |
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            echo "no preinstalled NDK at expected path"
+            ls /usr/local/lib/android/sdk/ndk 2>/dev/null || true
+            exit 1
+          fi
+          echo "NDK_DIR=$NDK_DIR" >> "$GITHUB_ENV"
+          grep -E 'Pkg.Revision' "$NDK_DIR/source.properties" || true
+          ls "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin" | grep -c aarch64
 
       - name: Configure
         run: |
-          NDKC="$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang"
+          NDKC="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang"
+          test -x "$NDKC" || { echo "clang not found: $NDKC"; exit 1; }
           mkdir -p build && cd build
-          cmake .. \
-            -DANDROID=1 \
-            -DARM_DYNAREC=ON \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER="$NDKC"
+          cmake .. -DANDROID=1 -DARM_DYNAREC=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$NDKC"
 
       - name: Build
-        run: cd build && make -j$(nproc)
+        run: cd build && make -j"$(nproc)"
 
-      # 防回归：ARM_DYNAREC 如果没真正编进去，产物是个纯解释器，性能差一个量级，
-      # 但构建照样成功、体积也差不多，光看 exit code 发现不了。这里做符号检查。
+      # 防回归: ARM_DYNAREC 没真正编进去时产物是纯解释器, 构建照样成功、
+      # 体积也差不多, 光看 exit code 发现不了。这里查符号。
       - name: Verify dynarec is compiled in
         run: |
           test -f build/box64 || { echo "box64 not produced"; exit 1; }
