@@ -1,0 +1,51 @@
+name: build-bionic
+
+on:
+  push:
+    branches: [bionic]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install NDK
+        run: sdkmanager "ndk;29.0.14206865"
+
+      - name: Configure
+        run: |
+          NDKC="$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang"
+          mkdir -p build && cd build
+          cmake .. \
+            -DANDROID=1 \
+            -DARM_DYNAREC=ON \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER="$NDKC"
+
+      - name: Build
+        run: cd build && make -j$(nproc)
+
+      # 防回归：ARM_DYNAREC 如果没真正编进去，产物是个纯解释器，性能差一个量级，
+      # 但构建照样成功、体积也差不多，光看 exit code 发现不了。这里做符号检查。
+      - name: Verify dynarec is compiled in
+        run: |
+          test -f build/box64 || { echo "box64 not produced"; exit 1; }
+          if ! strings build/box64 | grep -q 'dynarec64_00'; then
+            echo "dynarec not compiled in - ARM_DYNAREC did not take effect"
+            exit 1
+          fi
+          ls -l build/box64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: box64-bionic-${{ github.sha }}
+          path: build/box64
+          retention-days: 30
+</content>
