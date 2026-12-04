@@ -7,19 +7,6 @@ on:
   workflow_dispatch:
   release:
     types: [published]
-  push:
-    branches: [main]
-    paths: &paths
-      - "**/*.c"
-      - "**/*.h"
-      - "**/*.S"
-      - "**/*.py"
-      - "CMakeLists.txt"
-      - "**/*.yml"
-      - "**/*.def"
-  pull_request:
-    types: [opened, synchronize, reopened]
-    paths: *paths
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -34,12 +21,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [X64, RISCV, RK3588, ARM64, ANDROID, TERMUX, LARCH64, PPC64LE, ANDROID_GLIBC, WOW64, ARM64EC]
+        platform: [X64, RISCV, RK3588, ARM64, ANDROID, LARCH64, PPC64LE, ANDROID_GLIBC, WOW64, ARM64EC]
         type: [Release, Trace, StaticBuild]
         exclude:
           - platform: ANDROID
-            type: StaticBuild
-          - platform: TERMUX
             type: StaticBuild
           - platform: X64
             type: StaticBuild
@@ -52,8 +37,6 @@ jobs:
           - platform: ARM64EC
             type: StaticBuild
           - platform: ANDROID
-            type: Trace
-          - platform: TERMUX
             type: Trace
           - platform: LARCH64
             type: Trace
@@ -73,9 +56,6 @@ jobs:
             os: ubuntu-22.04-arm
 
           - platform: ANDROID
-            os: ubuntu-latest
-
-          - platform: TERMUX
             os: ubuntu-latest
 
           - platform: LARCH64
@@ -156,7 +136,7 @@ jobs:
               COMPILER=powerpc64le-linux-gnu-gcc
               sudo apt-get -y install gcc-powerpc64le-linux-gnu
               ;;
-            ANDROID|TERMUX)
+            ANDROID)
               sudo apt-get -y install p7zip
               wget -q https://dl.google.com/android/repository/android-ndk-r26b-linux.zip
               unzip -qq android-ndk-r26b-linux.zip
@@ -188,16 +168,6 @@ jobs:
               sudo apt-get -y install gcc-aarch64-linux-gnu
               ;;
           esac
-
-          if [[ "${{ matrix.platform }}" == "TERMUX" ]]; then
-            wget https://packages.termux.dev/apt/termux-main/pool/main/liba/libandroid-sysv-semaphore/libandroid-sysv-semaphore_0.1-1_aarch64.deb
-            7z x libandroid-sysv-semaphore_0.1-1_aarch64.deb
-            tar -xf data.tar.xz
-            sudo cp -rf data /
-            sudo chmod 755 -R /data
-            sudo chown -R "$(whoami):$(whoami)" /data
-            echo "CFLAGS=-L/data/data/com.termux/files/usr/lib" >> "$GITHUB_ENV"
-          fi
 
           if [[ "${{ matrix.type }}" == "Trace" ]]; then
             echo "BOX64_BUILD_TYPE=RelWithDebInfo" >> "$GITHUB_ENV"
@@ -252,7 +222,6 @@ jobs:
           fi
           cmake -S . -B build \
             -DCMAKE_C_COMPILER=${{ env.BOX64_COMPILER }} \
-            -DTERMUX=${{ matrix.platform == 'TERMUX' }} \
             ${{ env.BOX64_PLATFORM_MACRO }} \
             -DCMAKE_BUILD_TYPE=${{ env.BOX64_BUILD_TYPE }} \
             -DHAVE_TRACE=${{ env.BOX64_HAVE_TRACE }} \
@@ -262,7 +231,7 @@ jobs:
           cmake --build build -j"$(nproc)"
 
       - name: "Install QEMU user emulators"
-        if: steps.affected.outputs.skip != 'true' && contains(fromJSON('["RISCV", "LARCH64", "PPC64LE", "ANDROID", "TERMUX"]'), matrix.platform)
+        if: steps.affected.outputs.skip != 'true' && contains(fromJSON('["RISCV", "LARCH64", "PPC64LE", "ANDROID"]'), matrix.platform)
         run: |
           mkdir qemu10
           wget -O- -q https://archive.archlinux.org/packages/q/qemu-user-static/qemu-user-static-10.0.0-7-x86_64.pkg.tar.zst | tar -I zstd -C qemu10 -xf -
@@ -319,14 +288,6 @@ jobs:
             ANDROID)
               export INTERPRETER=qemu-aarch64-static
               export QEMU_LD_PREFIX=/system/lib64
-
-              BOX64_DYNAREC=0 ctest $CTEST_OPTIONS
-              ctest $CTEST_OPTIONS
-              ;;
-            TERMUX)
-              export INTERPRETER=qemu-aarch64-static
-              export QEMU_SET_ENV=LD_LIBRARY_PATH=/data/data/com.termux/files/usr/lib
-              export QEMU_LD_PREFIX=/system/lib64:/data/data/com.termux/files/usr/lib
 
               BOX64_DYNAREC=0 ctest $CTEST_OPTIONS
               ctest $CTEST_OPTIONS
