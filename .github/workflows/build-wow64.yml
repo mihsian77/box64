@@ -48,7 +48,9 @@ jobs:
         run: |
           DLL="build/wowbox64-prefix/src/wowbox64-build/wowbox64.dll"
           test -f "$DLL" || { echo "wowbox64.dll not produced"; exit 1; }
-          file "$DLL" | grep -q "PE32+ executable (DLL).*Aarch64" \
+          # file 版本不同输出串有差异(Aarch64/ARM64、for MS Windows/for WINE),
+          # 只硬卡 PE32+ 与 64 位 ARM 架构, DLL 类型由 SHARED 链接保证。
+          file -b "$DLL" | grep -qiE "PE32+.*(ARM64|Aarch64)" \
             || { echo "not an aarch64 PE DLL: $(file -b "$DLL")"; exit 1; }
           strings "$DLL" | grep -q 'dynarec64_000' \
             || { echo "dynarec not compiled in"; exit 1; }
