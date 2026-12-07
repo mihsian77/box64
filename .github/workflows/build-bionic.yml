@@ -33,7 +33,10 @@ jobs:
           NDKC="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang"
           test -x "$NDKC" || { echo "clang not found: $NDKC"; exit 1; }
           mkdir -p build && cd build
-          cmake .. -DANDROID=1 -DARM_DYNAREC=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$NDKC"
+          # BAD_SIGNAL 必须显式传。CMakeLists 里 option(BAD_SIGNAL) 排在
+          # if(ANDROID) set(BAD_SIGNAL ON CACHE ...) 之前, 后者对已存在的 cache 条目
+          # 是 no-op, 不传就落成 OFF。上游自家 Android CI 也是显式传的。
+          cmake .. -DANDROID=1 -DARM_DYNAREC=ON -DBAD_SIGNAL=1 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$NDKC"
 
       - name: Build
         run: cd build && make -j"$(nproc)"
@@ -45,6 +48,10 @@ jobs:
           test -f build/box64 || { echo "box64 not produced"; exit 1; }
           if ! strings build/box64 | grep -q 'dynarec64_00'; then
             echo "dynarec not compiled in - ARM_DYNAREC did not take effect"
+            exit 1
+          fi
+          if ! grep -q 'BAD_SIGNAL:BOOL=ON' build/CMakeCache.txt; then
+            echo "BAD_SIGNAL did not take effect - configure flag missing?"
             exit 1
           fi
           ls -l build/box64
