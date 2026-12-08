@@ -4,6 +4,11 @@ on:
   push:
     branches: [wow64]
   workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch or SHA to build'
+        required: false
+        default: 'wow64'
 
 jobs:
   build:
@@ -11,11 +16,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref || github.ref }}
           submodules: recursive
           fetch-depth: 0
 
       # wow64 是 PE 构建, 子项目用 llvm-mingw, runner 不预装。固定 release
-      # tag, 包内 clang 版本在日志里打出来, 便于和沙箱锁的版本核对。
+      # tag, 包内 clang 版本在日志里打出来, 便于和本地沙箱锁的版本核对。
       # 顶层仍用 runner 自带 gcc 配置, 不套 mingw toolchain file; 只构建
       # wowbox64 这个 ExternalProject 目标, host 主程序不编。
       - name: Resolve llvm-mingw
