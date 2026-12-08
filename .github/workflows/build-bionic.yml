@@ -4,6 +4,11 @@ on:
   push:
     branches: [bionic]
   workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch or SHA to build'
+        required: false
+        default: 'bionic'
 
 jobs:
   build:
@@ -11,11 +16,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.ref || github.ref }}
           submodules: recursive
           fetch-depth: 0
 
       # runner 预装了多个 NDK, 直接拿最新的用, 不走 sdkmanager 下载。
-      # 版本可能与沙箱锁的 r29 不一致, 构建日志里会打出来, 便于核对。
+      # 版本可能与本地沙箱锁的不一致, 构建日志里会打出来, 便于核对。
       - name: Resolve NDK
         run: |
           NDK_DIR="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
@@ -26,7 +32,6 @@ jobs:
           fi
           echo "NDK_DIR=$NDK_DIR" >> "$GITHUB_ENV"
           grep -E 'Pkg.Revision' "$NDK_DIR/source.properties" || true
-          ls "$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin" | grep -c aarch64
 
       - name: Configure
         run: |
@@ -35,15 +40,15 @@ jobs:
           mkdir -p build && cd build
           # BAD_SIGNAL 必须显式传。CMakeLists 里 option(BAD_SIGNAL) 排在
           # if(ANDROID) set(BAD_SIGNAL ON CACHE ...) 之前, 后者对已存在的 cache 条目
-          # 是 no-op, 不传就落成 OFF。上游自家 Android CI 也是显式传的。
+          # 是 no-op, 不传就落成 OFF。
           cmake .. -DANDROID=1 -DARM_DYNAREC=ON -DBAD_SIGNAL=1 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$NDKC"
 
       - name: Build
         run: cd build && make -j"$(nproc)"
 
       # 防回归: ARM_DYNAREC 没真正编进去时产物是纯解释器, 构建照样成功、
-      # 体积也差不多, 光看 exit code 发现不了。这里查符号。
-      - name: Verify dynarec is compiled in
+      # 体积也差不多, 光看 exit code 发现不了。BAD_SIGNAL 同理, 不显式传会静默落 OFF。
+      - name: Verify dynarec and BAD_SIGNAL
         run: |
           test -f build/box64 || { echo "box64 not produced"; exit 1; }
           if ! strings build/box64 | grep -q 'dynarec64_00'; then
