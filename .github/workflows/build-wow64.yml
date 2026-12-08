@@ -1,0 +1,71 @@
+name: build-wow64
+
+on:
+  push:
+    branches: [wow64]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch or SHA to build'
+        required: false
+        default: 'wow64'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          submodules: recursive
+          fetch-depth: 0
+
+      # wow64 是 PE 构建, 子项目用 llvm-mingw, runner 不预装。固定 release
+      # tag, 包内 clang 版本在日志里打出来, 便于和本地沙箱锁的版本核对。
+      # 顶层仍用 runner 自带 gcc 配置, 不套 mingw toolchain file; 只构建
+      # wowbox64 这个 ExternalProject 目标, host 主程序不编。
+      - name: Resolve llvm-mingw
+        run: |
+          set -euo pipefail
+          TAG=20261202
+          PKG="llvm-mingw-${TAG}-ucrt-ubuntu-22.04-x86_64.tar.xz"
+          URL="https://github.com/mstorsjo/llvm-mingw/releases/download/${TAG}/${PKG}"
+          mkdir -p /opt/llvm-mingw
+          curl -fL "$URL" -o /tmp/llvm-mingw.tar.xz
+          tar -xJf /tmp/llvm-mingw.tar.xz -C /opt/llvm-mingw --strip-components=1
+          echo "/opt/llvm-mingw/bin" >> "$GITHUB_PATH"
+          /opt/llvm-mingw/bin/aarch64-w64-mingw32-clang --version
+
+      - name: Configure
+        run: |
+          mkdir -p build && cd build
+          cmake .. \
+            -DWOW64=1 \
+            -DARM_DYNAREC=ON \
+            -DNOBOX64=1 \
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cd build && make -j"$(nproc)" wowbox64
+
+      # 防回归: 产物必须是 PE32+ aarch64, 且 dynarec 与本树定制的
+      # BTCpuResetToConsistentState(16 寄存器全宽版)都在。
+      - name: Verify wowbox64.dll
+        run: |
+          DLL="build/wowbox64-prefix/src/wowbox64-build/wowbox64.dll"
+          test -f "$DLL" || { echo "wowbox64.dll not produced"; exit 1; }
+          # file 版本不同输出串有差异(Aarch64/ARM64、for MS Windows/for WINE),
+          # 只硬卡 PE32+ 与 64 位 ARM 架构, DLL 类型由 SHARED 链接保证。
+          file -b "$DLL" | grep -qiE "PE32+.*(ARM64|Aarch64)" \
+            || { echo "not an aarch64 PE DLL: $(file -b "$DLL")"; exit 1; }
+          strings "$DLL" | grep -q 'dynarec64_000' \
+            || { echo "dynarec not compiled in"; exit 1; }
+          strings "$DLL" | grep -q 'BTCpuResetToConsistentState' \
+            || { echo "custom reset routine missing"; exit 1; }
+          ls -l "$DLL"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wowbox64-${{ github.sha }}
+          path: build/wowbox64-prefix/src/wowbox64-build/wowbox64.dll
+          retention-days: 30
