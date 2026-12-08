@@ -39,7 +39,7 @@ jobs:
         run: |
           test -f build/box64 || { echo "box64 not produced"; exit 1; }
           strings build/box64 | grep -q 'dynarec64_00' || { echo "dynarec missing"; exit 1; }
-          grep -q 'BAD_SIGNAL:BOOL=ON' build/CMakeCache.txt || { echo "BAD_SIGNAL off"; exit 1; }
+          grep -qE 'BAD_SIGNAL:BOOL=(ON|1|TRUE)' build/CMakeCache.txt || { echo "BAD_SIGNAL off"; exit 1; }
 
       - name: Package
         run: |

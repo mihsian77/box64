@@ -55,7 +55,8 @@ jobs:
             echo "dynarec not compiled in - ARM_DYNAREC did not take effect"
             exit 1
           fi
-          if ! grep -q 'BAD_SIGNAL:BOOL=ON' build/CMakeCache.txt; then
+          # 不同 CMake 版本把 ON 写回 cache 的形式不一样（ON 或 1），两种都认。
+          if ! grep -qE 'BAD_SIGNAL:BOOL=(ON|1|TRUE)' build/CMakeCache.txt; then
             echo "BAD_SIGNAL did not take effect - configure flag missing?"
             exit 1
           fi
