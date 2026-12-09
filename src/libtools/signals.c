@@ -12,7 +12,8 @@
 #include <setjmp.h>
 #include <sys/mman.h>
 #include <pthread.h>
-#ifndef ANDROID
+#include <signal.h>
+#ifdef USE_BACKTRACE
 #include <execinfo.h>
 #endif
 
@@ -48,6 +49,8 @@
 #include "signal_private.h"
 
 extern int box64_in_fatal_handler;
+static void* fake_restorer = NULL;
+static int fake_restorer_init = 0;
 
 static void sigstack_destroy(void* p)
 {
@@ -349,6 +352,9 @@ void leave_critical_section()
 
 int my_sigactionhandler_oldcode_64(x64emu_t* emu, int32_t sig, int simple, siginfo_t* info, void * ucntx, int* old_code, void* cur_db, uintptr_t x64pc)
 {
+    #if defined(DYNAREC) && defined(ARM64) && !defined(BOX64EC)
+    if (cur_db && ucntx) arm64_restore_signal_rounding(ucntx);
+    #endif
     int Locks = unlockMutex();
     int log_minimum = (BOX64ENV(showsegv))?LOG_NONE:LOG_DEBUG;
 
@@ -425,6 +431,18 @@ int my_sigactionhandler_oldcode_64(x64emu_t* emu, int32_t sig, int simple, sigin
     x64_ucontext_t   *sigcontext = (x64_ucontext_t*)frame;
     // get general register
     emu2mctx(&sigcontext->uc_mcontext, emu);
+    const size_t sigmask_sz = (sizeof(sigset_t)<=sizeof(x64_sigset_t))?sizeof(sigset_t):sizeof(x64_sigset_t);
+    if(ucntx)
+        memcpy(&sigcontext->uc_sigmask, &((ucontext_t *)ucntx)->uc_sigmask, sigmask_sz);
+    else {
+        if(sizeof(sigset_t)==sizeof(x64_sigset_t))
+            sigprocmask(SIG_SETMASK, NULL, (sigset_t*)&sigcontext->uc_sigmask);
+        else {
+            sigset_t tmp = {0};
+            sigprocmask(SIG_SETMASK, NULL, &tmp);
+            memcpy(&sigcontext->uc_sigmask, &tmp, sigmask_sz);
+        }
+    }
     // get FloatPoint status
     sigcontext->uc_mcontext.fpregs = xstate;//(struct x64_libc_fpstate*)&sigcontext->xstate;
     fpu_xsave_mask(emu, xstate, 0, 0b111);
@@ -433,8 +451,8 @@ int my_sigactionhandler_oldcode_64(x64emu_t* emu, int32_t sig, int simple, sigin
     // Refer to https://github.com/torvalds/linux/blob/v7.2/arch/x86/kernel/signal.c#L310
     reset_fpu(emu);
     for (int i = 0; i < 16; ++i) {
-        emu->xmm[i].u128 = 0;
-        emu->ymm[i].u128 = 0;
+        getXMM(emu, i)->u128 = 0;
+        getYMM(emu, i)->u128 = 0;
     }
     emu->mxcsr.x32 = 0x1f80; // x86 default MXCSR
     memcpy(&sigcontext->xstate, xstate, sizeof(sigcontext->xstate));
@@ -595,6 +613,7 @@ int my_sigactionhandler_oldcode_64(x64emu_t* emu, int32_t sig, int simple, sigin
     R_RBP = sigcontext->uc_mcontext.gregs[X64_RBP];
 
     int exits = 0;
+    int context_applied = 0;   // set to SIGCTX_APPLIED below when the frame context is written back
     int ret;
     int dynarec = 0;
     #ifdef DYNAREC
@@ -658,14 +677,36 @@ int my_sigactionhandler_oldcode_64(x64emu_t* emu, int32_t sig, int simple, sigin
             dynablock_leave_runtime((dynablock_t*)cur_db);
             #endif
             cancel_deferred_signal_processing(emu);
+            #ifndef __GLIBC__
+            // cannot inject sigmask in jumpbuf, as the data is private and format/offset varies with libc and architecture
+            sigset_t tmp = {0};
+            memcpy(&tmp, &sigcontext->uc_sigmask, sigmask_sz);
+            sigprocmask(SIG_SETMASK, &tmp, NULL);
             #ifdef ANDROID
-            siglongjmp(*emu->jmpbuf, skip);
+            longjmp(*emu->jmpbuf, skip);
             #else
-            siglongjmp(emu->jmpbuf, skip);
+            longjmp(emu->jmpbuf, skip);
+            #endif
+            #else
+            memcpy(&emu->jmpbuf->__saved_mask, &sigcontext->uc_sigmask, sigmask_sz);
+            emu->jmpbuf->__mask_was_saved = 1;
+            longjmp(emu->jmpbuf, skip);
             #endif
         }
         printf_log(LOG_INFO, "Warning, context has been changed in Sigactionhanlder%s\n", (sigcontext->uc_mcontext.gregs[X64_RIP]!=sigcontext_copy.uc_mcontext.gregs[X64_RIP])?" (EIP changed)":"");
     }
+    if(ucntx)
+        memcpy(&((ucontext_t*)ucntx)->uc_sigmask, &sigcontext->uc_sigmask, sigmask_sz);
+    else {
+        if(sizeof(sigset_t)==sizeof(x64_sigset_t))
+            sigprocmask(SIG_SETMASK, (sigset_t*)&sigcontext->uc_sigmask, NULL);
+        else {
+            sigset_t tmp = {0};
+            memcpy(&tmp, &sigcontext->uc_sigmask, sigmask_sz);
+            sigprocmask(SIG_SETMASK, &tmp, NULL);
+        }
+    }
+    context_applied = SIGCTX_APPLIED;
     // restore fpu state from the frame, mimicking the sigreturn behavior
     fpu_xrstor_mask(emu, xstate, 0, 0b111);
     // restore regs...
@@ -711,10 +752,14 @@ int my_sigactionhandler_oldcode_64(x64emu_t* emu, int32_t sig, int simple, sigin
         #endif
         exit(ret);
     }
-    if(restorer)
+    if(restorer) {
         RunFunctionHandler(emu, &exits, 0, NULL, restorer, 0);
+        /* A guest-installed restorer (SA_RESTORER) runs *after* the context was written back and
+         * clobbers the registers with whatever it likes; keep the old behaviour there. */
+        context_applied = 0;
+    }
     relockMutex(Locks);
-    return 0;
+    return context_applied;
 }
 
 void my_sigactionhandler_oldcode(x64emu_t* emu, int32_t sig, int simple, siginfo_t* info, void * ucntx, int* old_code, void* cur_db, uintptr_t x64pc)
@@ -743,8 +788,7 @@ void my_sigactionhandler_oldcode(x64emu_t* emu, int32_t sig, int simple, siginfo
     multiuint_t old_op1;
     multiuint_t old_op2;
     multiuint_t old_res;
-    sse_regs_t old_xmm[16];
-    sse_regs_t old_ymm[16];
+    avx_regs_t old_ymm256[16];
     mmx87_regs_t old_mmx[8];
     mmx87_regs_t old_x87[8];
     uint32_t old_top = emu->top;
@@ -752,8 +796,7 @@ void my_sigactionhandler_oldcode(x64emu_t* emu, int32_t sig, int simple, siginfo
     int old_fpu_stack = emu->fpu_stack;
     uint16_t old_segs[6];
     uintptr_t old_segs_offs[6];
-    memcpy(old_xmm, emu->xmm, sizeof(old_xmm));
-    memcpy(old_ymm, emu->ymm, sizeof(old_ymm));
+    memcpy(old_ymm256, emu->ymm256, sizeof(old_ymm256));
     memcpy(old_mmx, emu->mmx, sizeof(old_mmx));
     memcpy(old_x87, emu->x87, sizeof(old_x87));
     memcpy(old_segs, emu->segs, sizeof(old_segs));
@@ -783,8 +826,21 @@ void my_sigactionhandler_oldcode(x64emu_t* emu, int32_t sig, int simple, siginfo
     } else
     #endif
     direct_ret = my_sigactionhandler_oldcode_64(emu, sig, simple, info, ucntx, old_code, cur_db, x64pc);
-    if(direct_ret)
+    if(direct_ret == 1)
+        return;     // the interrupted state was already fully restored (jump / dynablock mirror)
+    if(direct_ret == SIGCTX_APPLIED) {
+        #define GO(A) emu->A = old_##A
+        GO(df);
+        GO(op1);
+        GO(op2);
+        GO(res);
+        #undef GO
+        memcpy(emu->segs_offs, old_segs_offs, sizeof(old_segs_offs));
+        /* DS/ES are not carried in a x86-64 ucontext, so the callee cannot have restored them */
+        emu->segs[_DS] = old_segs[_DS];
+        emu->segs[_ES] = old_segs[_ES];
         return;
+    }
     #define GO(A) R_##A = old_##A
     GO(RAX);
     GO(RBX);
@@ -811,8 +867,7 @@ void my_sigactionhandler_oldcode(x64emu_t* emu, int32_t sig, int simple, siginfo
     GO(op2);
     GO(res);
     #undef GO
-    memcpy(emu->xmm, old_xmm, sizeof(old_xmm));
-    memcpy(emu->ymm, old_ymm, sizeof(old_ymm));
+    memcpy(emu->ymm256, old_ymm256, sizeof(old_ymm256));
     memcpy(emu->mmx, old_mmx, sizeof(old_mmx));
     memcpy(emu->x87, old_x87, sizeof(old_x87));
     memcpy(emu->segs, old_segs, sizeof(old_segs));
@@ -828,8 +883,10 @@ extern int fillblock_active;
 #ifdef USE_SIGNAL_MUTEX
 #ifdef USE_CUSTOM_MUTEX
 static uint32_t mutex_dynarec_prot = 0;
-#else
+#elif defined(PTHREAD_ERRORCHECK_MUTEX_INITIALIZER_NP)
 static pthread_mutex_t mutex_dynarec_prot = PTHREAD_ERRORCHECK_MUTEX_INITIALIZER_NP;
+#else
+static pthread_mutex_t mutex_dynarec_prot = PTHREAD_MUTEX_INITIALIZER;
 #endif
 #define lock_signal()     mutex_lock(&mutex_dynarec_prot)
 #define unlock_signal()   mutex_unlock(&mutex_dynarec_prot)
@@ -841,7 +898,14 @@ static pthread_mutex_t mutex_dynarec_prot = PTHREAD_ERRORCHECK_MUTEX_INITIALIZER
 extern int box64_quit;
 extern int box64_exit_code;
 
+static void my_box64signalhandler_impl(int32_t sig, siginfo_t* info, void * ucntx);
 void my_box64signalhandler(int32_t sig, siginfo_t* info, void * ucntx)
+{
+    int olderr = errno;
+    my_box64signalhandler_impl(sig, info, ucntx);
+    errno = olderr;
+}
+static void my_box64signalhandler_impl(int32_t sig, siginfo_t* info, void * ucntx)
 {
     sig = signal_to_x64(sig);
     // sig==X64_SIGSEGV || sig==X64_SIGBUS || sig==X64_SIGILL || sig==X64_SIGABRT here!
@@ -1384,7 +1448,14 @@ dynarec_log(/*LOG_DEBUG*/LOG_INFO, "%04d|Repeated SIGSEGV with Access error on %
     }
 }
 
+static void my_sigactionhandler_impl(int32_t sig, siginfo_t* info, void * ucntx);
 void my_sigactionhandler(int32_t sig, siginfo_t* info, void * ucntx)
+{
+    int olderr = errno;
+    my_sigactionhandler_impl(sig, info, ucntx);
+    errno = olderr;
+}
+static void my_sigactionhandler_impl(int32_t sig, siginfo_t* info, void * ucntx)
 {
     sig = signal_to_x64(sig);
     x64emu_t* emu = thread_get_emu_no_create();
@@ -1421,6 +1492,15 @@ void my_sigactionhandler(int32_t sig, siginfo_t* info, void * ucntx)
 static int is_box64_signal(int signum)
 {
     return signum == X64_SIGSEGV || signum == X64_SIGBUS || signum == X64_SIGILL || signum == X64_SIGABRT;
+}
+
+static void find_fake_restorer()
+{
+    if(fake_restorer_init)
+        return;
+    fake_restorer_init = 1;
+    fake_restorer = (void*)sched_yield;
+    printf_log(LOG_INFO, "Inject a fake sa_restorer as %p\n", fake_restorer);
 }
 
 static void fill_emulated_sigaction(x64_sigaction_t* oldact, int signum, uintptr_t handler)
@@ -1536,7 +1616,11 @@ int EXPORT my_sigaction(x64emu_t* emu, int signum, const x64_sigaction_t *act, x
             oldact->_u._sa_handler = old.sa_handler;  //TODO should wrap...
         if((uintptr_t)oldact->_u._sa_sigaction == (uintptr_t)MY_SIGHANDLER && old_handler)
             oldact->_u._sa_sigaction = (void*)old_handler;
-        oldact->sa_restorer = NULL; // no handling for now...
+        if(box64_wine && (signum==X64_SIGSYS)) {
+            find_fake_restorer();
+            oldact->sa_restorer = fake_restorer; // fake handling...
+        } else
+            oldact->sa_restorer = NULL;
     }
     return ret;
 }
@@ -1812,7 +1896,7 @@ void box64_abort() {
             char **strings;
             x64emu_t* emu = thread_get_emu();
 
-#ifndef ANDROID
+#ifdef USE_BACKTRACE
             nptrs = backtrace(buffer, BT_BUF_SIZE);
             strings = backtrace_symbols(buffer, nptrs);
             if(strings) {
@@ -1853,8 +1937,17 @@ static void atfork_child_dynarec_prot(void)
     #ifdef USE_CUSTOM_MUTEX
     native_lock_store(&mutex_dynarec_prot, 0);
     #else
+    #ifdef PTHREAD_ERRORCHECK_MUTEX_INITIALIZER_NP
     pthread_mutex_t tmp = PTHREAD_ERRORCHECK_MUTEX_INITIALIZER_NP;
     memcpy(&mutex_dynarec_prot, &tmp, sizeof(mutex_dynarec_prot));
+    #else
+    pthread_mutex_t tmp = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutexattr_t attr;
+    pthread_mutexattr_init(&attr);
+    pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_ERRORCHECK);
+    pthread_mutex_init(&mutex_dynarec_prot, &attr);
+    pthread_mutexattr_destroy(&attr);
+    #endif
     #endif
 }
 #endif

@@ -100,6 +100,9 @@ extern const char *const sys_siglist[] __asm__("__sys_siglist");
 #include "cpumask.h"
 #include "x64tls.h"
 #include "guestalloc.h"
+#include "libc_malloc.h"
+#include "libc_dirent.h"
+#include "libc_ctype.h"
 #ifndef LOG_INFO
 #define LOG_INFO 1
 #endif
@@ -117,25 +120,23 @@ EXPORT ssize_t my_write(x64emu_t* emu, int fd, const void* buf, size_t count)
     return write(fd, buf, count);
 }
 
-EXPORT void* my_malloc(x64emu_t* emu, size_t size)
+// These wrappers can be passed directly to native code as callbacks.
+EXPORT void* my_malloc(size_t size)
 {
-    (void)emu;
     if(guest_alloc_is_active())
         return guest_malloc(size);
     return actual_calloc(1, size);
 }
 
-EXPORT void* my_calloc(x64emu_t* emu, size_t n, size_t size)
+EXPORT void* my_calloc(size_t n, size_t size)
 {
-    (void)emu;
     if(guest_alloc_is_active())
         return guest_calloc(n, size);
     return actual_calloc(n, size);
 }
 
-EXPORT void* my_realloc(x64emu_t* emu, void* p, size_t size)
+EXPORT void* my_realloc(void* p, size_t size)
 {
-    (void)emu;
     if(guest_alloc_is_active()) {
         if(!p)
             return guest_malloc(size);
@@ -145,9 +146,8 @@ EXPORT void* my_realloc(x64emu_t* emu, void* p, size_t size)
     return actual_realloc(p, size);
 }
 
-EXPORT void my_free(x64emu_t* emu, void* p)
+EXPORT void my_free(void* p)
 {
-    (void)emu;
     if(p && guest_alloc_is_active() && guest_alloc_owns(p)) {
         guest_free(p);
         return;
@@ -155,23 +155,22 @@ EXPORT void my_free(x64emu_t* emu, void* p)
     actual_free(p);
 }
 
-EXPORT void my_cfree(x64emu_t* emu, void* p)
+EXPORT void my_cfree(void* p)
 {
-    my_free(emu, p);
+    my_free(p);
 }
 
-EXPORT void* my_reallocarray(x64emu_t* emu, void* p, size_t n, size_t size)
+EXPORT void* my_reallocarray(void* p, size_t n, size_t size)
 {
     if(n && size > (size_t)-1 / n) {
         errno = ENOMEM;
         return NULL;
     }
-    return my_realloc(emu, p, n*size);
+    return my_realloc(p, n*size);
 }
 
-EXPORT void* my_memalign(x64emu_t* emu, size_t align, size_t size)
+EXPORT void* my_memalign(size_t align, size_t size)
 {
-    (void)emu;
     if(guest_alloc_is_active())
         return guest_memalign(align, size);
     if(box64_is32bits && align==4)
@@ -179,19 +178,17 @@ EXPORT void* my_memalign(x64emu_t* emu, size_t align, size_t size)
     return actual_memalign(align, size);
 }
 
-EXPORT void* my_aligned_alloc(x64emu_t* emu, size_t align, size_t size)
+EXPORT void* my_aligned_alloc(size_t align, size_t size)
 {
-    (void)emu;
     if(guest_alloc_is_active())
         return guest_memalign(align, size);
     if(box64_is32bits && align==4)
-        return my_memalign(emu, align, size);
+        return my_memalign(align, size);
     return actual_memalign(align, size);
 }
 
-EXPORT int my_posix_memalign(x64emu_t* emu, void** memptr, size_t align, size_t size)
+EXPORT int my_posix_memalign(void** memptr, size_t align, size_t size)
 {
-    (void)emu;
     if(guest_alloc_is_active())
         return guest_posix_memalign(memptr, align, size);
     if(box64_is32bits && align==4)
@@ -205,25 +202,22 @@ EXPORT int my_posix_memalign(x64emu_t* emu, void** memptr, size_t align, size_t 
     return 0;
 }
 
-EXPORT void* my_valloc(x64emu_t* emu, size_t size)
+EXPORT void* my_valloc(size_t size)
 {
-    (void)emu;
     if(guest_alloc_is_active())
         return guest_memalign(box64_pagesize, size);
     return actual_memalign(box64_pagesize, size);
 }
 
-EXPORT void* my_pvalloc(x64emu_t* emu, size_t size)
+EXPORT void* my_pvalloc(size_t size)
 {
-    (void)emu;
     if(guest_alloc_is_active())
         return guest_memalign(box64_pagesize, ALIGN(size));
     return actual_memalign(box64_pagesize, ALIGN(size));
 }
 
-EXPORT size_t my_malloc_usable_size(x64emu_t* emu, void* p)
+EXPORT size_t my_malloc_usable_size(void* p)
 {
-    (void)emu;
     if(p && guest_alloc_is_active() && guest_alloc_owns(p))
         return guest_usable_size(p);
 #if defined(ANDROID) || defined(STATICBUILD)
@@ -233,16 +227,16 @@ EXPORT size_t my_malloc_usable_size(x64emu_t* emu, void* p)
 #endif
 }
 
-EXPORT void my_free_sized(x64emu_t* emu, void* p, size_t size)
+EXPORT void my_free_sized(void* p, size_t size)
 {
     (void)size;
-    my_free(emu, p);
+    my_free(p);
 }
 
-EXPORT void my_free_aligned_sized(x64emu_t* emu, void* p, size_t align, size_t size)
+EXPORT void my_free_aligned_sized(void* p, size_t align, size_t size)
 {
     (void)align; (void)size;
-    my_free(emu, p);
+    my_free(p);
 }
 
 EXPORT int my_brk(x64emu_t* emu, void* addr)
@@ -267,14 +261,14 @@ EXPORT void* my_sbrk(x64emu_t* emu, intptr_t inc)
     return sbrk(inc);
 }
 
-EXPORT void* my___libc_malloc(x64emu_t* emu, size_t size) __attribute__((alias("my_malloc")));
-EXPORT void* my___libc_calloc(x64emu_t* emu, size_t n, size_t size) __attribute__((alias("my_calloc")));
-EXPORT void* my___libc_realloc(x64emu_t* emu, void* p, size_t size) __attribute__((alias("my_realloc")));
-EXPORT void my___libc_free(x64emu_t* emu, void* p) __attribute__((alias("my_free")));
-EXPORT void my___libc_cfree(x64emu_t* emu, void* p) __attribute__((alias("my_cfree")));
-EXPORT void* my___libc_memalign(x64emu_t* emu, size_t align, size_t size) __attribute__((alias("my_memalign")));
-EXPORT void* my___libc_valloc(x64emu_t* emu, size_t size) __attribute__((alias("my_valloc")));
-EXPORT void* my___libc_pvalloc(x64emu_t* emu, size_t size) __attribute__((alias("my_pvalloc")));
+EXPORT void* my___libc_malloc(size_t size) __attribute__((alias("my_malloc")));
+EXPORT void* my___libc_calloc(size_t n, size_t size) __attribute__((alias("my_calloc")));
+EXPORT void* my___libc_realloc(void* p, size_t size) __attribute__((alias("my_realloc")));
+EXPORT void my___libc_free(void* p) __attribute__((alias("my_free")));
+EXPORT void my___libc_cfree(void* p) __attribute__((alias("my_cfree")));
+EXPORT void* my___libc_memalign(size_t align, size_t size) __attribute__((alias("my_memalign")));
+EXPORT void* my___libc_valloc(size_t size) __attribute__((alias("my_valloc")));
+EXPORT void* my___libc_pvalloc(size_t size) __attribute__((alias("my_pvalloc")));
 EXPORT void* my___sbrk(x64emu_t* emu, intptr_t inc) __attribute__((alias("my_sbrk")));
 
 static char* guest_copy_string(const char* s)
@@ -4779,6 +4773,7 @@ EXPORT int my_posix_madvise(x64emu_t* emu, void* addr, size_t length, int advice
 typedef struct mallinfo (*mallinfo_fnc)(void);
 EXPORT void* my_mallinfo(x64emu_t* emu, void* p)
 {
+#ifdef HAVE_MALLINFO
     static mallinfo_fnc f = NULL;
     static int inited = 0;
     if(!inited) {
@@ -4788,26 +4783,15 @@ EXPORT void* my_mallinfo(x64emu_t* emu, void* p)
     if(f)
         *(struct mallinfo*)p=f();
     else
+#endif
         memset(p, 0, sizeof(struct mallinfo));
     return p;
 }
 
-struct my_mallinfo2_s {
-    size_t arena;
-    size_t ordblks;
-    size_t smblks;
-    size_t hblks;
-    size_t hblkhd;
-    size_t usmblks;
-    size_t fsmblks;
-    size_t uordblks;
-    size_t fordblks;
-    size_t keepcost;
-};
-
-typedef struct my_mallinfo2_s (*mallinfo2_fnc)(void);
+typedef struct mallinfo2 (*mallinfo2_fnc)(void);
 EXPORT void* my_mallinfo2(x64emu_t* emu, void* p)
 {
+#ifdef HAVE_MALLINFO2
     static mallinfo2_fnc f = NULL;
     static int inited = 0;
     if(!inited) {
@@ -4815,9 +4799,10 @@ EXPORT void* my_mallinfo2(x64emu_t* emu, void* p)
         f = (mallinfo2_fnc)dlsym(my_lib->w.lib, "mallinfo2");
     }
     if(f)
-        *(struct my_mallinfo2_s*)p = f();
+        *(struct mallinfo2*)p = f();
     else
-        memset(p, 0, sizeof(struct my_mallinfo2_s));
+#endif
+        memset(p, 0, sizeof(struct mallinfo2));
     return p;
 }
 
@@ -5125,7 +5110,17 @@ EXPORT int my_semctl(int semid, int semnum, int cmd, union semun b)
 }
 
 EXPORT int64_t userdata_sign = 0x1234598765ABCEF0;
-EXPORT uint32_t userdata[1024];
+EXPORT union {
+    uint32_t bulk[1024];
+    my_x64_user_t private;
+} userdata = {0};
+my_x64_user_t* my_private_x64 = &userdata.private;
+/*
+    The current Hardware Breakpoint implementation is really limited.
+    1. The structure is global instead of being per-thread
+    2. Only execution breakpoint are handled
+    3. If a breakpoint is set while dynablock are already generated there, it will never trigger
+*/
 
 int isProcessBox64(pid_t pid)
 {
@@ -5139,13 +5134,13 @@ EXPORT long my_ptrace(x64emu_t* emu, int request, pid_t pid, void* addr, uint32_
     if(request == PTRACE_POKEUSER) {
         if(isProcessBox64(pid)  && (uintptr_t)addr < sizeof(my_x64_user_t)) {
         //printf_log_prefix(2, LOG_INFO, "Using ptrace POKE at %p for 0x%x (userdata 0x%x)\n", addr, pid, data);
-            long ret = ptrace(PTRACE_POKEDATA, pid, addr+(uintptr_t)userdata, data);
+            long ret = ptrace(PTRACE_POKEDATA, pid, addr+(uintptr_t)userdata.bulk, data);
             return ret;
         }
         //printf_log_prefix(2, LOG_INFO, "Using ptrace POKE at %p for 0x%x (faked 0x%x)\n", addr, pid, data);
         // fallback to a generic local faking
         if((uintptr_t)addr < sizeof(userdata)) {
-            *(uintptr_t*)(addr+(uintptr_t)userdata) = (uintptr_t)data;
+            *(uintptr_t*)(addr+(uintptr_t)userdata.bulk) = (uintptr_t)data;
         // lets just ignore this for now!
             errno = 0;
             return 0;
@@ -5155,17 +5150,9 @@ EXPORT long my_ptrace(x64emu_t* emu, int request, pid_t pid, void* addr, uint32_
     }
     if(request == PTRACE_PEEKUSER) {
         if(isProcessBox64(pid)  && (uintptr_t)addr < sizeof(my_x64_user_t)) {
-            long ret = ptrace(PTRACE_PEEKDATA, pid, addr+(uintptr_t)userdata, data);
+            long ret = ptrace(PTRACE_PEEKDATA, pid, addr+(uintptr_t)userdata.bulk, data);
             if((uintptr_t)addr==offsetof(my_x64_user_t, u_debugreg[6])) {
-                // clean up DR6...
-                ret |= 0b111111110000ULL;
-                ret &= 0xffffefffULL;
-                ret |= 0xffff0000ULL;
-            }
-            if((uintptr_t)addr==offsetof(my_x64_user_t, u_debugreg[7])) {
-                // clean up DR7...
-                ret |= 1ULL<<10;
-                ret &= (0xffff3fffLL);
+                ret |= 0xffff1ff0ULL;   // Dr6 reserved bits
             }
             //printf_log_prefix(2, LOG_INFO, "Using ptrace PEEK at %p for 0x%x (userdata) => 0x%x\n", addr, pid, ret);
             return ret;
@@ -5174,7 +5161,7 @@ EXPORT long my_ptrace(x64emu_t* emu, int request, pid_t pid, void* addr, uint32_
         if((uintptr_t)addr < sizeof(userdata)) {
             errno = 0;
             //printf_log_prefix(2, LOG_INFO, "Using ptrace PEEK at %p for 0x%x (faked) => 0x%x\n", addr, pid, *(uintptr_t*)(addr+(uintptr_t)userdata));
-            return *(uintptr_t*)(addr+(uintptr_t)userdata);
+            return *(uintptr_t*)(addr+(uintptr_t)userdata.bulk);
         }
         //printf_log_prefix(2, LOG_INFO, "Using ptrace PEEK at %p for 0x%x (error) => -1)\n", addr, pid);
         errno = EINVAL;
@@ -5499,11 +5486,17 @@ typedef struct clone_arg_s {
  int flags;
  void* tls;
  int new_process;
+ int new_vm;
 } clone_arg_t;
+void box64_clone_lock_stdio(void);
+void box64_clone_unlock_stdio(void);
+void box64_reset_locks_in_new_process(void);
 void init_mutexes(box64context_t* context);
 static int clone_fn(void* p)
 {
     clone_arg_t* arg = (clone_arg_t*)p;
+    if(arg->new_vm)
+        box64_reset_locks_in_new_process();
     updateGlibcTidCache();  // update cache tid if needed
     x64emu_t *emu = arg->emu;
     R_RSP = arg->stack;
@@ -5562,8 +5555,32 @@ EXPORT int my_clone(x64emu_t* emu, void* fn, void* stack, int flags, void* args,
             arg->new_process = 1;
         }
     }
+    int is_fork_like_clone(uint64_t flags);
+    if(is_fork_like_clone((uint32_t)flags)) {
+        if(arg->stack_clone_used) {
+            my_context->stack_clone_used = 0;
+            arg->stack_clone_used = 0;
+        }
+        pid_t pid = fork();
+        if(!pid) {
+            if((flags & CLONE_CHILD_SETTID) && child)
+                *(int*)child = syscall(__NR_gettid);
+            if(flags & CLONE_CHILD_CLEARTID)
+                syscall(__NR_set_tid_address, child);
+            _exit(clone_fn(arg));
+        }
+        if(pid > 0 && (flags & CLONE_PARENT_SETTID) && parent)
+            *(int*)parent = pid;
+        FreeX64Emu(&newemu);
+        box_free(arg);
+        return pid;
+    }
+    { void log_raw_clone(const char* where, uint64_t flags); log_raw_clone("libc", (uint32_t)flags); }
     flags &=~ CLONE_SETTLS;   // guest TLS is applied to the emulated FS base in clone_fn
+    int new_vm = arg->new_vm = !(flags & CLONE_VM);
+    if(new_vm) box64_clone_lock_stdio();
     int64_t ret = clone(clone_fn, (void*)((uintptr_t)mystack+1024*1024), flags, arg, parent, NULL, child);
+    if(new_vm) box64_clone_unlock_stdio();
     return (uintptr_t)ret;
 }
 

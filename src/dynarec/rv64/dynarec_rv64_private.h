@@ -106,6 +106,9 @@ typedef enum flagcache_s {
 
 typedef struct callret_s callret_t;
 
+#define XMMOFF(a)   (offsetof(x64emu_t, ymm256) + (a) * sizeof(avx_regs_t) + offsetof(avx_regs_t, r.lo))
+#define YMMOFF(a)   (offsetof(x64emu_t, ymm256) + (a) * sizeof(avx_regs_t) + offsetof(avx_regs_t, r.hi))
+
 #define RSP_CLASS_BARRIER 0
 #define RSP_CLASS_PUSH    1
 #define RSP_CLASS_POP     2
@@ -129,7 +132,7 @@ typedef struct instruction_rv64_s {
     int                 size2;      // size of the riscv emitted instruction after pass2
     int                 pred_sz;    // size of predecessor list
     int                 *pred;      // predecessor array
-    uintptr_t           mark[4];
+    uintptr_t           mark[6];
     uintptr_t           markf[2];
     uintptr_t           markfnan;
     uintptr_t           markseg;
@@ -165,7 +168,6 @@ typedef struct instruction_rv64_s {
     uint64_t            simd_read, simd_defs; // regional architectural effects
     uint64_t            simd_live;  // incoming regions read before definition
     uint64_t            simd_carry; // regions preserved across backedges
-    uint64_t            simd_kill;  // incoming regions overwritten before their first read
     rvv_config_t        rvv_hint, rvv_entry_config;
     uint8_t             simd_entry, simd_opaque;
     rvv_config_t        rvv_entry;

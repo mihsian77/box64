@@ -100,9 +100,9 @@ int simd_get_fp_reg(dynarec_rv64_t* dyn, int ninst, int s1, int a, int single)
     dyn->e.ssecache[a].single = single;
     dyn->e.ssecache[a].vector = 0;
     if (dyn->e.ssecache[a].single)
-        FLW(dyn->e.ssecache[a].reg, xEmu, offsetof(x64emu_t, xmm[a]));
+        FLW(dyn->e.ssecache[a].reg, xEmu, XMMOFF(a));
     else
-        FLD(dyn->e.ssecache[a].reg, xEmu, offsetof(x64emu_t, xmm[a]));
+        FLD(dyn->e.ssecache[a].reg, xEmu, XMMOFF(a));
     return ret;
 }
 
@@ -118,9 +118,9 @@ int simd_get_fp_reg_empty(dynarec_rv64_t* dyn, int ninst, int s1, int a, int sin
         if (dyn->e.ssecache[a].single != single) {
             simd_snapshot(dyn, a);
             if (dyn->e.ssecache[a].single)
-                FSW(dyn->e.ssecache[a].reg, xEmu, offsetof(x64emu_t, xmm[a]));
+                FSW(dyn->e.ssecache[a].reg, xEmu, XMMOFF(a));
             else
-                FSD(dyn->e.ssecache[a].reg, xEmu, offsetof(x64emu_t, xmm[a]));
+                FSD(dyn->e.ssecache[a].reg, xEmu, XMMOFF(a));
             dyn->e.ssecache[a].single = single;
             dyn->e.ssecache[a].vector = 0;
             dyn->e.extcache[EXTIDX(dyn->e.ssecache[a].reg)].t = single ? EXT_CACHE_SS : EXT_CACHE_SD;
@@ -152,9 +152,9 @@ int simd_get_fp_reg_resized(dynarec_rv64_t* dyn, int ninst, int s1, int a, int s
     dyn->e.ssecache[a].single = single;
     dyn->e.ssecache[a].vector = 0;
     if (!single)
-        FLW(dyn->e.ssecache[a].reg, xEmu, offsetof(x64emu_t, xmm[a]));
+        FLW(dyn->e.ssecache[a].reg, xEmu, XMMOFF(a));
     else
-        FLD(dyn->e.ssecache[a].reg, xEmu, offsetof(x64emu_t, xmm[a]));
+        FLD(dyn->e.ssecache[a].reg, xEmu, XMMOFF(a));
     return ret;
 }
 
@@ -168,9 +168,9 @@ void simd_forget_fp_reg(dynarec_rv64_t* dyn, int ninst, int s1, int a)
     if (dyn->e.ssecache[a].vector == 1) return simd_forget_reg(dyn, ninst, s1, a);
     simd_snapshot(dyn, a);
     if (dyn->e.ssecache[a].single)
-        FSW(dyn->e.ssecache[a].reg, xEmu, offsetof(x64emu_t, xmm[a]));
+        FSW(dyn->e.ssecache[a].reg, xEmu, XMMOFF(a));
     else
-        FSD(dyn->e.ssecache[a].reg, xEmu, offsetof(x64emu_t, xmm[a]));
+        FSD(dyn->e.ssecache[a].reg, xEmu, XMMOFF(a));
     extcache_free_reg(dyn, dyn->e.ssecache[a].reg);
     dyn->e.ssecache[a].v = -1;
     return;
@@ -249,10 +249,10 @@ void simd_materialize(dynarec_rv64_t* dyn, int ninst, int s1, int a, unsigned re
         int sew = dyn->rvv.sew - 1;
         int upper = vpu_get_scratch(dyn);
         if (missing == SIMD_YMM) {
-            ADDI(s1, xEmu, offsetof(x64emu_t, xmm[a]));
+            ADDI(s1, xEmu, XMMOFF(a));
             VLE_V(reg, s1, sew, VECTOR_UNMASKED, VECTOR_NFIELD1);
         }
-        ADDI(s1, xEmu, offsetof(x64emu_t, ymm[a]));
+        ADDI(s1, xEmu, YMMOFF(a));
         VLE_V(upper, s1, sew, VECTOR_UNMASKED, VECTOR_NFIELD1);
         VSLIDEUP_VI(reg, upper, 16 >> dyn->rvv.sew, VECTOR_UNMASKED);
         dyn->e.vpu_scratch &= ~(1u << upper);
@@ -261,7 +261,7 @@ void simd_materialize(dynarec_rv64_t* dyn, int ninst, int s1, int a, unsigned re
                                                                          : 16;
         int memory_sew = simd_memory_sew(dyn, bytes);
         if (memory_sew >= 0) {
-            ADDI(s1, xEmu, offsetof(x64emu_t, xmm[a]));
+            ADDI(s1, xEmu, XMMOFF(a));
             VLE_V(reg, s1, memory_sew, VECTOR_UNMASKED, VECTOR_NFIELD1);
             c->valid |= missing;
             simd_check(dyn, a);
@@ -269,7 +269,7 @@ void simd_materialize(dynarec_rv64_t* dyn, int ninst, int s1, int a, unsigned re
         }
         if (simd_can_mask_e32(dyn, bytes) && dyn->rvv.vl != bytes / 4) {
             simd_mask(dyn, ninst, s1, missing, bytes);
-            ADDI(s1, xEmu, offsetof(x64emu_t, xmm[a]));
+            ADDI(s1, xEmu, XMMOFF(a));
             VLE32_V(reg, s1, VECTOR_MASKED, VECTOR_NFIELD1);
             c->valid |= missing;
             simd_check(dyn, a);
@@ -279,19 +279,19 @@ void simd_materialize(dynarec_rv64_t* dyn, int ninst, int s1, int a, unsigned re
             : dyn->rvv.vl && dyn->rvv.lmul == VECTOR_LMUL1 ? dyn->rvv.sew
                                                            : VECTOR_SEW32;
         rvv_set_config(dyn, ninst, s1, sew, VECTOR_LMUL1, bytes >> sew);
-        ADDI(s1, xEmu, offsetof(x64emu_t, xmm[a]));
+        ADDI(s1, xEmu, XMMOFF(a));
         VLE_V(reg, s1, sew, VECTOR_UNMASKED, VECTOR_NFIELD1);
     } else {
         unsigned bytes = missing & SIMD_HI128 ? 32 : 16;
         rvv_set_config(dyn, ninst, s1, VECTOR_SEW32, VECTOR_LMUL1, bytes / 4);
         if (memory & SIMD_XMM) {
             simd_mask(dyn, ninst, s1, memory & SIMD_XMM, bytes);
-            ADDI(s1, xEmu, offsetof(x64emu_t, xmm[a]));
+            ADDI(s1, xEmu, XMMOFF(a));
             VLE32_V(reg, s1, VECTOR_MASKED, VECTOR_NFIELD1);
         }
         if (memory & SIMD_HI128) {
             simd_mask(dyn, ninst, s1, SIMD_HI128, bytes);
-            ADDI(s1, xEmu, offsetof(x64emu_t, ymm[a]) - 16);
+            ADDI(s1, xEmu, XMMOFF(a));
             VLE32_V(reg, s1, VECTOR_MASKED, VECTOR_NFIELD1);
         }
         if (missing & c->zero) {
@@ -362,7 +362,7 @@ void simd_copy(dynarec_rv64_t* dyn, int ninst, int s1, int dst, int src, unsigne
     simd_cache_t value = dyn->e.simd[src];
     int to = simd_allocate(dyn, ninst, s1, dst);
     simd_cache_t* c = &dyn->e.simd[dst];
-    if (cpuext.xtheadvector || (!vex && bytes == 16 && (c->valid & SIMD_HI128))) {
+    if (cpuext.xtheadvector || (!vex && (c->valid & ~regions))) {
         rvv_set_vl_for_width(dyn, ninst, s1, VECTOR_SEWANY, VECTOR_LMUL1, bytes);
         VMV_V_V(to, from);
     } else {
@@ -419,60 +419,448 @@ void simd_scalar_arith(dynarec_rv64_t* dyn, int ninst, int s1, int dst, int left
     }
 }
 
+void simd_packed_arith(dynarec_rv64_t* dyn, int ninst, int dst, int left, int right, int sew, int opcode, int branch_if_ordered)
+{
+    int j64;
+    MAYUSE(j64);
+    const int strict_nan = !BOX64ENV(dynarec_fastnan);
+    int result = strict_nan && (dst == left || dst == right) ? vpu_get_scratch(dyn) : dst;
+    switch (opcode) {
+        case 0x58: VFADD_VV(result, left, right, VECTOR_UNMASKED); break;
+        case 0x59: VFMUL_VV(result, left, right, VECTOR_UNMASKED); break;
+        case 0x5C: VFSUB_VV(result, left, right, VECTOR_UNMASKED); break;
+    }
+    if (!strict_nan) return;
+
+    const int same_source = left == right;
+    VMFNE_VV(VMASK, result, result, VECTOR_UNMASKED);
+    if (branch_if_ordered) {
+        VFIRST_M(x4, VMASK, VECTOR_UNMASKED);
+        BLT_MARK(x4, xZR);
+    }
+    if (!same_source || opcode == 0x5C) VFSGNJN_VV(result, result, result, VECTOR_MASKED);
+    if (sew == VECTOR_SEW32) {
+        MOV32w(x4, 0x00400000);
+    } else {
+        MOV64x(x4, 0x0008000000000000ULL);
+    }
+    if (!same_source) {
+        VMFNE_VV(VMASK, right, right, VECTOR_UNMASKED);
+        VOR_VX(result, right, x4, VECTOR_MASKED);
+    }
+    if (!same_source || opcode == 0x5C) VMFNE_VV(VMASK, left, left, VECTOR_UNMASKED);
+    VOR_VX(result, left, x4, VECTOR_MASKED);
+    if (branch_if_ordered) MARK;
+    if (result != dst) {
+        VMV_V_V(dst, result);
+    }
+}
+
+void simd_packed_sqrt(dynarec_rv64_t* dyn, int ninst, int dst, int source, int sew, int branch_if_ordered)
+{
+    int j64;
+    MAYUSE(j64);
+    const int strict_nan = !BOX64ENV(dynarec_fastnan);
+    const int result = strict_nan && dst == source ? vpu_get_scratch(dyn) : dst;
+    VFSQRT_V(result, source, VECTOR_UNMASKED);
+    if (!strict_nan) return;
+
+    VMFNE_VV(VMASK, result, result, VECTOR_UNMASKED);
+    if (branch_if_ordered) {
+        VFIRST_M(x4, VMASK, VECTOR_UNMASKED);
+        BLT_MARK(x4, xZR);
+    }
+    VFSGNJN_VV(result, result, result, VECTOR_MASKED);
+    if (sew == VECTOR_SEW32) {
+        MOV32w(x4, 0x00400000);
+    } else {
+        MOV64x(x4, 0x0008000000000000ULL);
+    }
+    VMFNE_VV(VMASK, source, source, VECTOR_UNMASKED);
+    VOR_VX(result, source, x4, VECTOR_MASKED);
+    if (branch_if_ordered) MARK;
+    if (result != dst) {
+        VMV_V_V(dst, result);
+    }
+}
+
 void simd_compare(dynarec_rv64_t* dyn, int ninst, int dst, int left, int right, unsigned predicate)
 {
-    int temp = vpu_get_scratch(dyn);
-    int ordered = vpu_get_scratch(dyn);
-    unsigned p = predicate & 15;
-    if (p == 3 || p == 7 || p == 8 || p == 12) {
-        VMFEQ_VV(ordered, left, left, VECTOR_UNMASKED);
-        VMFEQ_VV(temp, right, right, VECTOR_UNMASKED);
-        VMAND_MM(ordered, ordered, temp);
-    }
-    switch (p) {
+    predicate &= 15;
+    switch (predicate) {
         case 0: VMFEQ_VV(VMASK, left, right, VECTOR_UNMASKED); break;
         case 1: VMFLT_VV(VMASK, left, right, VECTOR_UNMASKED); break;
         case 2: VMFLE_VV(VMASK, left, right, VECTOR_UNMASKED); break;
-        case 3: VMNAND_MM(VMASK, ordered, ordered); break;
-        case 4:
+        case 3:
+        case 8: {
+            VMFNE_VV(VMASK, left, left, VECTOR_UNMASKED);
+            if (left != right) {
+                int right_nan = vpu_get_scratch(dyn);
+                VMFNE_VV(right_nan, right, right, VECTOR_UNMASKED);
+                VMOR_MM(VMASK, VMASK, right_nan);
+                if (predicate == 8) {
+                    VMFEQ_VV(right_nan, left, right, VECTOR_UNMASKED);
+                    VMOR_MM(VMASK, VMASK, right_nan);
+                }
+            } else if (predicate == 8) {
+                VMV_V_I(dst, -1);
+                return;
+            }
+            break;
+        }
+        case 4: VMFNE_VV(VMASK, left, right, VECTOR_UNMASKED); break;
         case 5:
         case 6:
-            if (p == 4) {
-                VMFEQ_VV(temp, left, right, VECTOR_UNMASKED);
-            } else if (p == 5) {
-                VMFLT_VV(temp, left, right, VECTOR_UNMASKED);
-            } else {
-                VMFLE_VV(temp, left, right, VECTOR_UNMASKED);
-            }
-            VMNAND_MM(VMASK, temp, temp);
-            break;
-        case 7: VMAND_MM(VMASK, ordered, ordered); break;
-        case 8:
-            VMFEQ_VV(temp, left, right, VECTOR_UNMASKED);
-            VMNAND_MM(VMASK, ordered, ordered);
-            VMOR_MM(VMASK, VMASK, temp);
-            break;
         case 9:
         case 10:
-            if (p == 9) {
-                VMFLE_VV(temp, right, left, VECTOR_UNMASKED);
+            if (predicate == 5) {
+                VMFLT_VV(VMASK, left, right, VECTOR_UNMASKED);
+            } else if (predicate == 6) {
+                VMFLE_VV(VMASK, left, right, VECTOR_UNMASKED);
+            } else if (predicate == 9) {
+                VMFLE_VV(VMASK, right, left, VECTOR_UNMASKED);
             } else {
-                VMFLT_VV(temp, right, left, VECTOR_UNMASKED);
+                VMFLT_VV(VMASK, right, left, VECTOR_UNMASKED);
             }
-            VMNAND_MM(VMASK, temp, temp);
+            VMV_V_I(dst, -1);
+            VMERGE_VIM(dst, dst, 0);
+            return;
+        case 7:
+        case 12: {
+            VMFEQ_VV(VMASK, left, left, VECTOR_UNMASKED);
+            if (left != right) {
+                int right_ordered = vpu_get_scratch(dyn);
+                VMFEQ_VV(right_ordered, right, right, VECTOR_UNMASKED);
+                VMAND_MM(VMASK, VMASK, right_ordered);
+                if (predicate == 12) {
+                    VMFNE_VV(right_ordered, left, right, VECTOR_UNMASKED);
+                    VMAND_MM(VMASK, VMASK, right_ordered);
+                }
+            } else if (predicate == 12) {
+                VMV_V_I(dst, 0);
+                return;
+            }
             break;
-        case 11: VMXOR_MM(VMASK, VMASK, VMASK); break;
-        case 12:
-            VMFEQ_VV(temp, left, right, VECTOR_UNMASKED);
-            VMNAND_MM(VMASK, temp, temp);
-            VMAND_MM(VMASK, VMASK, ordered);
-            break;
+        }
+        case 11: VMV_V_I(dst, 0); return;
         case 13: VMFLE_VV(VMASK, right, left, VECTOR_UNMASKED); break;
         case 14: VMFLT_VV(VMASK, right, left, VECTOR_UNMASKED); break;
-        case 15: VMXNOR_MM(VMASK, VMASK, VMASK); break;
+        case 15: VMV_V_I(dst, -1); return;
     }
-    VXOR_VV(dst, dst, dst, VECTOR_UNMASKED);
-    VMERGE_VIM(dst, dst, 0x1f);
+    VSBC_VVM(dst, left, left);
+}
+
+void simd_aeskeygenassist(dynarec_rv64_t* dyn, int ninst, int dst, int src, int source_in_scratch, unsigned round_constant)
+{
+    int substituted = src;
+    if (!source_in_scratch) {
+        substituted = vpu_get_scratch(dyn);
+        VMV_V_V(substituted, src);
+    }
+    int indices = vpu_get_scratch(dyn);
+    VMV_V_I(indices, 0);
+    VAESEF_VV(substituted, indices);
+    simd_set_width(dyn, ninst, x1, VECTOR_SEW64, 16);
+    const uint64_t low_indices = 0x040b0e010b0e0104ULL;
+    const uint64_t high_indices = 0x0c0306090306090cULL;
+    TABLE64_(x4, high_indices);
+    VMV_S_X(VMASK, x4);
+    TABLE64_(x4, low_indices);
+    VSLIDE1UP_VX(indices, VMASK, x4, VECTOR_UNMASKED);
+    simd_set_width(dyn, ninst, x1, VECTOR_SEW8, 16);
+    VRGATHER_VV(dst, substituted, indices, VECTOR_UNMASKED);
+    if (round_constant) {
+        simd_set_width(dyn, ninst, x1, VECTOR_SEW64, 16);
+        ADDI(x4, xZR, round_constant);
+        SLLI(x4, x4, 32);
+        VXOR_VX(dst, dst, x4, VECTOR_UNMASKED);
+    }
+}
+
+void simd_pcmpistri_negative_equal_each(dynarec_rv64_t* dyn, int ninst, int left, int right, unsigned lanes)
+{
+    CLEAR_FLAGS();
+    SET_DFNONE();
+    int left_zero = vpu_get_scratch(dyn);
+    int right_zero = vpu_get_scratch(dyn);
+    int compared_lanes = vpu_get_scratch(dyn);
+    VMSEQ_VI(left_zero, left, 0, VECTOR_UNMASKED);
+    VMSEQ_VI(right_zero, right, 0, VECTOR_UNMASKED);
+    IFX (X_SF) {
+        VFIRST_M(x4, left_zero, VECTOR_UNMASKED);
+        SLTI(x4, x4, 0);
+        XORI(x4, x4, 1);
+        SLLI(x4, x4, F_SF);
+        OR(xFlags, xFlags, x4);
+    }
+    IFX (X_ZF) {
+        VFIRST_M(x4, right_zero, VECTOR_UNMASKED);
+        SLTI(x4, x4, 0);
+        XORI(x4, x4, 1);
+        SLLI(x4, x4, F_ZF);
+        OR(xFlags, xFlags, x4);
+    }
+    VMOR_MM(VMASK, left_zero, right_zero);
+    VMSIF_M(compared_lanes, VMASK, VECTOR_UNMASKED);
+    VMSNE_VV(VMASK, left, right, VECTOR_UNMASKED);
+    VMAND_MM(VMASK, VMASK, compared_lanes);
+    VFIRST_M(xRCX, VMASK, VECTOR_UNMASKED);
+    IFX (X_CF) {
+        SLTI(x4, xRCX, 0);
+        XORI(x4, x4, 1);
+        OR(xFlags, xFlags, x4);
+    }
+    IFX (X_OF) {
+        SEQZ(x4, xRCX);
+        SLLI(x4, x4, F_OF2);
+        OR(xFlags, xFlags, x4);
+    }
+    BGE(xRCX, xZR, 8);
+    ADDI(xRCX, xZR, lanes);
+}
+
+static void simd_equal_each_mask(dynarec_rv64_t* dyn, int ninst, int left, int right, int left_valid, int right_valid, unsigned control)
+{
+    int equal_valid = vpu_get_scratch(dyn);
+    int both_invalid = vpu_get_scratch(dyn);
+    VMAND_MM(equal_valid, left_valid, right_valid);
+    VMSEQ_VV(both_invalid, left, right, VECTOR_UNMASKED);
+    VMAND_MM(equal_valid, equal_valid, both_invalid);
+    VMNOR_MM(both_invalid, left_valid, right_valid);
+    if ((control & 0x30) == 0x10) {
+        VMNOR_MM(VMASK, equal_valid, both_invalid);
+    } else {
+        VMOR_MM(VMASK, equal_valid, both_invalid);
+        if ((control & 0x30) == 0x30) VMXOR_MM(VMASK, VMASK, right_valid);
+    }
+}
+
+static void simd_finish_pcmpstr(dynarec_rv64_t* dyn, int ninst, int dst, unsigned control)
+{
+    if (dst >= 0 && (control & 0x40)) {
+        IFX (X_CF | X_OF) {
+            VFIRST_M(x4, VMASK, VECTOR_UNMASKED);
+            IFX (X_CF) {
+                ADDI(x5, x4, 1);
+                SNEZ(x5, x5);
+                OR(xFlags, xFlags, x5);
+            }
+            IFX (X_OF) {
+                SEQZ(x5, x4);
+                SLLI(x5, x5, F_OF2);
+                OR(xFlags, xFlags, x5);
+            }
+        }
+        VMV_V_I(dst, 0);
+        VMERGE_VIM(dst, dst, -1);
+    } else {
+        simd_set_width(dyn, ninst, x1, VECTOR_SEW64, 16);
+        VMV_X_S(x4, VMASK);
+        if (control & 1) {
+            ANDI(x4, x4, 0xff);
+        } else {
+            ZEXTH(x4, x4);
+        }
+        IFX (X_CF) {
+            SNEZ(x5, x4);
+            OR(xFlags, xFlags, x5);
+        }
+        IFX (X_OF) {
+            ANDI(x5, x4, 1);
+            SLLI(x5, x5, F_OF2);
+            OR(xFlags, xFlags, x5);
+        }
+        if (dst >= 0) {
+            VMV_V_I(dst, 0);
+            VMV_S_X(dst, x4);
+        } else {
+            int lanes = (control & 1) ? 8 : 16;
+            if (control & 0x40) {
+                uint8_t u8;
+                int j64;
+                ADDI(xRCX, xZR, lanes);
+                BEQZ_MARK(x4);
+                CLZxw(x5, x4, 0, x1, x2, x3);
+                ADDI(xRCX, xZR, 31);
+                SUB(xRCX, xRCX, x5);
+                MARK;
+            } else {
+                BSETI(x4, x4, lanes, x5);
+                CTZxw(xRCX, x4, 0, x2, x3);
+            }
+        }
+    }
+}
+
+static void simd_pcmpstr_search_mask(dynarec_rv64_t* dyn, int ninst, int left, int right, int right_valid, unsigned control)
+{
+    int64_t j64;
+    int ranges = control & 0x04;
+    int needle = vpu_get_scratch(dyn);
+    int upper = ranges ? vpu_get_scratch(dyn) : -1;
+    if (ranges) ANDI(x6, x6, -2);
+    VMXOR_MM(VMASK, VMASK, VMASK);
+    BEQZ_MARK2(x6);
+    BEQZ_MARK2(x4);
+    MARK3;
+    ADDI(x6, x6, ranges ? -2 : -1);
+    VRGATHER_VX(needle, left, x6, VECTOR_UNMASKED);
+    if (ranges) {
+        ADDI(x5, x6, 1);
+        VRGATHER_VX(upper, left, x5, VECTOR_UNMASKED);
+        if (control & 2) {
+            VMSLE_VV(needle, needle, right, VECTOR_UNMASKED);
+            VMSLE_VV(upper, right, upper, VECTOR_UNMASKED);
+        } else {
+            VMSLEU_VV(needle, needle, right, VECTOR_UNMASKED);
+            VMSLEU_VV(upper, right, upper, VECTOR_UNMASKED);
+        }
+        VMAND_MM(needle, needle, upper);
+    } else {
+        VMSEQ_VV(needle, right, needle, VECTOR_UNMASKED);
+    }
+    VMOR_MM(VMASK, VMASK, needle);
+    BNEZ_MARK3(x6);
+    MARK2;
+    if ((control & 0x30) == 0x10) {
+        VMNAND_MM(VMASK, VMASK, right_valid);
+    } else if ((control & 0x30) == 0x30) {
+        VMANDN_MM(VMASK, right_valid, VMASK);
+    } else {
+        VMAND_MM(VMASK, VMASK, right_valid);
+    }
+}
+
+static void simd_pcmpstr_ordered_mask(dynarec_rv64_t* dyn, int ninst, int left, int right, int right_valid, int indices, int lanes, unsigned control)
+{
+    int64_t j64;
+    int needle = vpu_get_scratch(dyn);
+    int shifted = vpu_get_scratch(dyn);
+    VMXNOR_MM(VMASK, VMASK, VMASK);
+    BEQZ_MARK2(x6);
+    ADDI(x2, xZR, lanes);
+    BGEU_MARK3(x4, x2);
+    SUB(x5, x4, x6);
+    ADDI(x5, x5, 1);
+    BGE(x5, xZR, 8);
+    MV(x5, xZR);
+    VMSLTU_VX(VMASK, indices, x5, VECTOR_UNMASKED);
+    BEQZ_MARK2(x5);
+    MARK3;
+    MV(x4, xZR);
+    MARK4;
+    VRGATHER_VX(needle, left, x4, VECTOR_UNMASKED);
+    VSLIDEDOWN_VX(shifted, right, x4, VECTOR_UNMASKED);
+    VMSEQ_VV(needle, needle, shifted, VECTOR_UNMASKED);
+    VMSLTU_VX(shifted, indices, x2, VECTOR_UNMASKED);
+    VMORN_MM(needle, needle, shifted);
+    VMAND_MM(VMASK, VMASK, needle);
+    VFIRST_M(x5, VMASK, VECTOR_UNMASKED);
+    BLT_MARK2(x5, xZR);
+    ADDI(x4, x4, 1);
+    ADDI(x2, x2, -1);
+    BNE_MARK4(x4, x6);
+    MARK2;
+    if ((control & 0x30) == 0x10) {
+        VMNAND_MM(VMASK, VMASK, VMASK);
+    } else if ((control & 0x30) == 0x30) {
+        VMXOR_MM(VMASK, VMASK, right_valid);
+    }
+}
+
+void simd_pcmpistr(dynarec_rv64_t* dyn, int ninst, int dst, int left, int right, unsigned control)
+{
+    CLEAR_FLAGS();
+    SET_DFNONE();
+    int lanes = (control & 1) ? 8 : 16;
+    int mode = control & 0x0c;
+    int left_zero = vpu_get_scratch(dyn);
+    int right_zero = vpu_get_scratch(dyn);
+    int right_valid = vpu_get_scratch(dyn);
+    VMSEQ_VI(left_zero, left, 0, VECTOR_UNMASKED);
+    VMSEQ_VI(right_zero, right, 0, VECTOR_UNMASKED);
+    if (mode != 0x08 || (dyn->insts[ninst].x64.gen_flags & X_SF)) VFIRST_M(x6, left_zero, VECTOR_UNMASKED);
+    if (mode != 0x08 || (dyn->insts[ninst].x64.gen_flags & X_ZF)) VFIRST_M(x4, right_zero, VECTOR_UNMASKED);
+    IFX (X_SF) {
+        SLTIU(x5, x6, lanes);
+        SLLI(x5, x5, F_SF);
+        OR(xFlags, xFlags, x5);
+    }
+    IFX (X_ZF) {
+        SLTIU(x5, x4, lanes);
+        SLLI(x5, x5, F_ZF);
+        OR(xFlags, xFlags, x5);
+    }
+    VMSBF_M(right_valid, right_zero, VECTOR_UNMASKED);
+    if (mode != 0x08) {
+        BGE(x6, xZR, 8);
+        ADDI(x6, xZR, lanes);
+        if (mode == 0x0c) {
+            int indices = vpu_get_scratch(dyn);
+            VID_V(indices, VECTOR_UNMASKED);
+            simd_pcmpstr_ordered_mask(dyn, ninst, left, right, right_valid, indices, lanes, control);
+        } else {
+            simd_pcmpstr_search_mask(dyn, ninst, left, right, right_valid, control);
+        }
+    } else {
+        int left_valid = vpu_get_scratch(dyn);
+        VMSBF_M(left_valid, left_zero, VECTOR_UNMASKED);
+        simd_equal_each_mask(dyn, ninst, left, right, left_valid, right_valid, control);
+    }
+    simd_finish_pcmpstr(dyn, ninst, dst, control);
+}
+
+static void simd_explicit_length(dynarec_rv64_t* dyn, int ninst, int dst, int length, int wide, int lanes, unsigned flag, int flag_shift)
+{
+    if (wide) {
+        SRAI(x5, length, 63);
+        XOR(dst, length, x5);
+        SUB(dst, dst, x5);
+    } else {
+        SRAIW(x5, length, 31);
+        XOR(dst, length, x5);
+        SUBW(dst, dst, x5);
+    }
+    SLTIU(x5, dst, lanes);
+    IFX (flag) {
+        SLLI(x1, x5, flag_shift);
+        OR(xFlags, xFlags, x1);
+    }
+}
+
+static void simd_explicit_valid_mask(dynarec_rv64_t* dyn, int ninst, int dst, int indices, int length, int wide, int lanes, unsigned flag, int flag_shift)
+{
+    simd_explicit_length(dyn, ninst, x4, length, wide, lanes, flag, flag_shift);
+    ADDI(x5, x5, -1);
+    OR(x4, x4, x5);
+    VMSLTU_VX(dst, indices, x4, VECTOR_UNMASKED);
+}
+
+void simd_pcmpestr(dynarec_rv64_t* dyn, int ninst, int dst, int left, int right, unsigned control, int wide_lengths)
+{
+    CLEAR_FLAGS();
+    SET_DFNONE();
+    int lanes = (control & 1) ? 8 : 16;
+    int indices = vpu_get_scratch(dyn);
+    int right_valid = vpu_get_scratch(dyn);
+    VID_V(indices, VECTOR_UNMASKED);
+    if ((control & 0x0c) == 0x08) {
+        int left_valid = vpu_get_scratch(dyn);
+        simd_explicit_valid_mask(dyn, ninst, left_valid, indices, xRAX, wide_lengths, lanes, X_SF, F_SF);
+        simd_explicit_valid_mask(dyn, ninst, right_valid, indices, xRDX, wide_lengths, lanes, X_ZF, F_ZF);
+        simd_equal_each_mask(dyn, ninst, left, right, left_valid, right_valid, control);
+    } else {
+        simd_explicit_length(dyn, ninst, x6, xRAX, wide_lengths, lanes, X_SF, F_SF);
+        BNE(x5, xZR, 8);
+        ADDI(x6, xZR, lanes);
+        simd_explicit_valid_mask(dyn, ninst, right_valid, indices, xRDX, wide_lengths, lanes, X_ZF, F_ZF);
+        if ((control & 0x0c) == 0x0c) {
+            simd_pcmpstr_ordered_mask(dyn, ninst, left, right, right_valid, indices, lanes, control);
+        } else {
+            simd_pcmpstr_search_mask(dyn, ninst, left, right, right_valid, control);
+        }
+    }
+    simd_finish_pcmpstr(dyn, ninst, dst, control);
 }
 
 void simd_commit(dynarec_rv64_t* dyn, int ninst, int a, unsigned written, unsigned zero)
@@ -496,9 +884,7 @@ void simd_flush(dynarec_rv64_t* dyn, int ninst, int s1, int a, unsigned regions,
     unsigned zeros = dirty & c->zero;
     for (int r = 0; r < 4; ++r) {
         if (!(zeros & (1u << r))) continue;
-        int offset = r == 0 ? offsetof(x64emu_t, xmm[a]) : r == 1 ? offsetof(x64emu_t, xmm[a]) + 4
-            : r == 2                                              ? offsetof(x64emu_t, xmm[a]) + 8
-                                                                  : offsetof(x64emu_t, ymm[a]);
+        int offset = r == 0 ? XMMOFF(a) : r == 1 ? XMMOFF(a) + 4 : r == 2 ? XMMOFF(a) + 8 : YMMOFF(a);
         if (r < 2) {
             SW(xZR, xEmu, offset);
         } else {
@@ -515,10 +901,10 @@ void simd_flush(dynarec_rv64_t* dyn, int ninst, int s1, int a, unsigned regions,
                 rvv_set_config(dyn, ninst, s1, VECTOR_SEW64, VECTOR_LMUL1, 4);
             int sew = dyn->rvv.sew - 1;
             int upper = vpu_get_scratch(dyn);
-            ADDI(s1, xEmu, offsetof(x64emu_t, xmm[a]));
+            ADDI(s1, xEmu, XMMOFF(a));
             VSE_V(reg, s1, sew, VECTOR_UNMASKED, VECTOR_NFIELD1);
             VSLIDEDOWN_VI(upper, reg, 16 >> dyn->rvv.sew, VECTOR_UNMASKED);
-            ADDI(s1, xEmu, offsetof(x64emu_t, ymm[a]));
+            ADDI(s1, xEmu, YMMOFF(a));
             VSE_V(upper, s1, sew, VECTOR_UNMASKED, VECTOR_NFIELD1);
             dyn->e.vpu_scratch &= ~(1u << upper);
         } else if (stored == SIMD_XMM || stored == SIMD_LO32 || stored == SIMD_LO64) {
@@ -526,14 +912,14 @@ void simd_flush(dynarec_rv64_t* dyn, int ninst, int s1, int a, unsigned regions,
             int sew = simd_memory_sew(dyn, bytes);
             if (sew < 0 && stored != SIMD_XMM && simd_can_mask_e32(dyn, bytes) && dyn->rvv.vl != bytes / 4) {
                 simd_mask(dyn, ninst, s1, stored, bytes);
-                ADDI(s1, xEmu, offsetof(x64emu_t, xmm[a]));
+                ADDI(s1, xEmu, XMMOFF(a));
                 VSE32_V(reg, s1, VECTOR_MASKED, VECTOR_NFIELD1);
             } else {
                 if (sew < 0) {
                     sew = bytes == 4 ? VECTOR_SEW32 : bytes == 8 ? VECTOR_SEW64 : VECTOR_SEW8;
                     rvv_set_config(dyn, ninst, s1, sew, VECTOR_LMUL1, bytes >> sew);
                 }
-                ADDI(s1, xEmu, offsetof(x64emu_t, xmm[a]));
+                ADDI(s1, xEmu, XMMOFF(a));
                 VSE_V(reg, s1, sew, VECTOR_UNMASKED, VECTOR_NFIELD1);
             }
         } else {
@@ -541,12 +927,12 @@ void simd_flush(dynarec_rv64_t* dyn, int ninst, int s1, int a, unsigned regions,
             rvv_set_config(dyn, ninst, s1, VECTOR_SEW32, VECTOR_LMUL1, bytes / 4);
             if (stored & SIMD_XMM) {
                 simd_mask(dyn, ninst, s1, stored & SIMD_XMM, bytes);
-                ADDI(s1, xEmu, offsetof(x64emu_t, xmm[a]));
+                ADDI(s1, xEmu, XMMOFF(a));
                 VSE32_V(reg, s1, VECTOR_MASKED, VECTOR_NFIELD1);
             }
             if (stored & SIMD_HI128) {
                 simd_mask(dyn, ninst, s1, SIMD_HI128, bytes);
-                ADDI(s1, xEmu, offsetof(x64emu_t, ymm[a]) - 16);
+                ADDI(s1, xEmu, XMMOFF(a));
                 VSE32_V(reg, s1, VECTOR_MASKED, VECTOR_NFIELD1);
             }
         }
@@ -591,17 +977,17 @@ void simd_purge_low(dynarec_rv64_t* dyn, int ninst, int s1)
     }
 }
 
-static unsigned simd_flush_zero_uppers(dynarec_rv64_t* dyn, int ninst, int s1)
+static unsigned simd_flush_zero_uppers(dynarec_rv64_t* dyn, int ninst, int s1, int s2)
 {
     if (cpuext.vlen < 32 || cpuext.xtheadvector) return 0;
-
-    unsigned used = dyn->e.vpu_scratch;
-    for (int a = 0; a < 8; ++a)
-        if (dyn->e.mmxcache[a].v != -1 && dyn->e.mmxcache[a].vector) used |= 1u << dyn->e.mmxcache[a].reg;
 
     unsigned zeros = 0;
     for (int a = 0; a < 16; ++a)
         if (dyn->e.simd[a].dirty & dyn->e.simd[a].zero & SIMD_HI128) zeros |= 1u << a;
+
+    unsigned used = dyn->e.vpu_scratch;
+    for (int a = 0; a < 8; ++a)
+        if (dyn->e.mmxcache[a].v != -1 && dyn->e.mmxcache[a].vector) used |= 1u << dyn->e.mmxcache[a].reg;
 
     unsigned flushed = 0;
     while (zeros) {
@@ -611,35 +997,40 @@ static unsigned simd_flush_zero_uppers(dynarec_rv64_t* dyn, int ninst, int s1)
         zeros &= ~run;
         if (count < 4) continue;
 
-        unsigned vl = count * 2;
-        for (int lmul = VECTOR_LMUL1; lmul <= VECTOR_LMUL8; ++lmul) {
-            unsigned group = 1u << lmul;
-            if (vl > (cpuext.vlen / 8) * group) continue;
-            unsigned mask = (1u << group) - 1;
-            int reg = group;
-            while (reg < 16 && (used & (mask << reg))) reg += group;
-            if (reg == 16) continue;
-
-            rvv_set_config(dyn, ninst, s1, VECTOR_SEW64, lmul, vl);
-            VMV_V_I(reg, 0);
-            ADDI(s1, xEmu, offsetof(x64emu_t, ymm[first]));
-            VSE64_V(reg, s1, VECTOR_UNMASKED, VECTOR_NFIELD1);
-            flushed |= run;
-            break;
+        int lmul = VECTOR_LMUL1, group = 1;
+        while ((cpuext.vlen / 8) * group < count && group < 8) {
+            lmul++;
+            group *= 2;
         }
+        if ((cpuext.vlen / 8) * group < count) continue;
+        if (2 * group > 8) continue;
+
+        unsigned need = (1u << (2 * group)) - 1;
+        int reg = -1;
+        for (int base = group; base + 2 * group <= 16; base += group)
+            if (!(used & (need << base))) { reg = base; break; }
+        if (reg < 0) continue;
+
+        rvv_set_config(dyn, ninst, s1, VECTOR_SEW64, lmul, count);
+        VMV_V_I(reg, 0);
+        VMV_V_I(reg + group, 0);
+        MOV32w(s2, sizeof(avx_regs_t));
+        ADDI(s1, xEmu, YMMOFF(first));
+        VSSE64_V(reg, s2, s1, VECTOR_UNMASKED, VECTOR_NFIELD2);
+        flushed |= run;
     }
     return flushed;
 }
 
-void simd_purge(dynarec_rv64_t* dyn, int ninst, int next, int s1)
+void simd_purge(dynarec_rv64_t* dyn, int ninst, int next, int s1, int s2)
 {
-    unsigned flushed = simd_flush_zero_uppers(dyn, ninst, s1);
+    unsigned flushed = simd_flush_zero_uppers(dyn, ninst, s1, s2);
     for (int a = 0; a < 16; ++a) {
         if (dyn->e.ssecache[a].v != -1 && !dyn->e.ssecache[a].vector) {
             if (dyn->e.ssecache[a].single) {
-                FSW(dyn->e.ssecache[a].reg, xEmu, offsetof(x64emu_t, xmm[a]));
+                FSW(dyn->e.ssecache[a].reg, xEmu, XMMOFF(a));
             } else {
-                FSD(dyn->e.ssecache[a].reg, xEmu, offsetof(x64emu_t, xmm[a]));
+                FSD(dyn->e.ssecache[a].reg, xEmu, XMMOFF(a));
             }
         }
         simd_flush(dyn, ninst, s1, a, flushed & (1u << a) ? SIMD_XMM : SIMD_YMM, !next);
@@ -652,33 +1043,18 @@ void simd_purge(dynarec_rv64_t* dyn, int ninst, int next, int s1)
     }
 }
 
-void simd_reflect(dynarec_rv64_t* dyn, int ninst, int s1) { simd_purge(dyn, ninst, 1, s1); }
+void simd_reflect(dynarec_rv64_t* dyn, int ninst, int s1, int s2) { simd_purge(dyn, ninst, 1, s1, s2); }
 
 void simd_reflect_fp_reg(dynarec_rv64_t* dyn, int ninst, int s1, int a)
 {
     if (dyn->e.ssecache[a].v != -1 && !dyn->e.ssecache[a].vector) {
         if (dyn->e.ssecache[a].single) {
-            FSW(dyn->e.ssecache[a].reg, xEmu, offsetof(x64emu_t, xmm[a]));
+            FSW(dyn->e.ssecache[a].reg, xEmu, XMMOFF(a));
         } else {
-            FSD(dyn->e.ssecache[a].reg, xEmu, offsetof(x64emu_t, xmm[a]));
+            FSD(dyn->e.ssecache[a].reg, xEmu, XMMOFF(a));
         }
     }
     simd_flush(dyn, ninst, s1, a, SIMD_YMM, 0);
-}
-
-static void simd_discard(dynarec_rv64_t* dyn, int a, unsigned regions)
-{
-    simd_cache_t* c = &dyn->e.simd[a];
-    if (!((c->valid | c->zero | c->dirty) & regions)) return;
-    simd_snapshot(dyn, a);
-    c->valid &= ~regions;
-    c->zero &= ~regions;
-    c->dirty &= ~regions;
-    if (!c->valid && dyn->e.ssecache[a].v != -1 && dyn->e.ssecache[a].vector) {
-        extcache_free_reg(dyn, dyn->e.ssecache[a].reg);
-        dyn->e.ssecache[a].v = -1;
-    }
-    simd_check(dyn, a);
 }
 
 void simd_prepare_entry(dynarec_rv64_t* dyn, int entry, int emit)
@@ -691,9 +1067,6 @@ void simd_prepare_entry(dynarec_rv64_t* dyn, int entry, int emit)
     if (inst->nat_flags_live & (1u << s1)) s1 = x2;
     if (inst->nat_flags_live & (1u << s1)) s1 = x3;
     assert(!(inst->nat_flags_live & (1u << s1)));
-    if (!emit && inst->simd_kill)
-        for (int a = 0; a < 16; ++a)
-            simd_discard(dyn, a, (inst->simd_kill >> (a * 4)) & SIMD_YMM);
     uint64_t keep = inst->simd_zero_in;
     for (int a = 0; a < 16; ++a, keep >>= 4) {
         simd_cache_t* c = &dyn->e.simd[a];
@@ -751,7 +1124,6 @@ void simd_transform(dynarec_rv64_t* dyn, int ninst, int s1, const extcache_t* ta
         const simd_cache_t* want = &target->simd[a];
         sse_cache_t* src = &dyn->e.ssecache[a];
         int join = dyn->insts[ninst].x64.jmp_insts;
-        if (join >= 0) simd_discard(dyn, a, (dyn->insts[join].simd_kill >> (a * 4)) & SIMD_YMM);
         unsigned proven = join >= 0 ? (dyn->insts[join].simd_zero_in >> (a * 4)) & SIMD_YMM : 0;
         assert(!(want->zero & ~(dyn->e.simd[a].zero | proven)));
         if (dst->v != -1 && dst->vector) {
@@ -797,6 +1169,68 @@ void simd_set_width(dynarec_rv64_t* dyn, int ninst, int s1, int sew, int width)
 {
     rvv_note_requirement(dyn, ninst, sew, VECTOR_LMUL1, width >> sew);
     dyn->vector_eew = rvv_set_config(dyn, ninst, s1, sew, VECTOR_LMUL1, width >> sew);
+}
+
+void simd_cvtps2dq(dynarec_rv64_t* dyn, int ninst, int dst, int src, int truncate)
+{
+    int j64;
+    MAYUSE(j64);
+    const int strict = !BOX64ENV(dynarec_fastround);
+    FSFLAGSI(0);
+    if (truncate && !cpuext.xtheadvector) {
+        VFCVT_RTZ_X_F_V(dst, src, VECTOR_UNMASKED);
+    } else if (truncate) {
+        ADDI(x4, xZR, RD_RTZ);
+        FSRM(x4, x4);
+        VFCVT_X_F_V(dst, src, VECTOR_UNMASKED);
+        FSRM(xZR, x4);
+    } else {
+        VFCVT_X_F_V(dst, src, VECTOR_UNMASKED);
+    }
+
+    if (cpuext.xtheadvector) {
+        MOV32w(x4, 0x7fffffff);
+        VMSEQ_VX(VMASK, dst, x4, VECTOR_UNMASKED);
+        MOV32w(x4, 0x80000000);
+        VMERGE_VXM(dst, dst, x4);
+        if (strict) {
+            FRFLAGS(x5);
+            ANDI(x5, x5, (1 << FR_NV) | (1 << FR_OF));
+            BEQ_MARK(x5, xZR);
+            emit_mxcsr_raise_invalid(x4);
+            MARK;
+            FRFLAGS(x5);
+            ANDI(x5, x5, 1 << FR_NX);
+            BEQ_MARK2(x5, xZR);
+            emit_mxcsr_raise_precision(x4);
+            MARK2;
+        }
+        return;
+    }
+
+    FRFLAGS(x5);
+    ANDI(x5, x5, (1 << FR_NV) | (1 << FR_OF) | (1 << FR_NX));
+    BEQ_MARK2(x5, xZR);
+    ANDI(x6, x5, (1 << FR_NV) | (1 << FR_OF));
+    if (strict) {
+        BEQZ_MARK(x6);
+    } else {
+        BEQ_MARK2(x6, xZR);
+    }
+    MOV32w(x4, 0x7fffffff);
+    VMSEQ_VX(VMASK, dst, x4, VECTOR_UNMASKED);
+    VADD_VI(dst, dst, 1, VECTOR_MASKED);
+    MARK;
+    if (strict) {
+        SNEZ(x6, x6);
+        ANDI(x5, x5, 1 << FR_NX);
+        SLLI(x5, x5, 5 - FR_NX);
+        OR(x5, x5, x6);
+        LW(x4, xEmu, offsetof(x64emu_t, mxcsr));
+        OR(x4, x4, x5);
+        SW(x4, xEmu, offsetof(x64emu_t, mxcsr));
+    }
+    MARK2;
 }
 
 void simd_load_reg(dynarec_rv64_t* dyn, int ninst, int s1, int vreg, int a, int width, int sew)

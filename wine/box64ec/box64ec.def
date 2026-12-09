@@ -10,6 +10,8 @@ EXPORTS
   BTCpu64IsProcessorFeaturePresent
   BTCpu64NotifyMemoryDirty
   BTCpu64NotifyReadFile
+  NotifyMapViewOfSection
+  NotifyMemoryAlloc
   NotifyMemoryFree
   NotifyMemoryProtect
   NotifyUnmapViewOfSection

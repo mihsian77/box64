@@ -343,7 +343,7 @@ uintptr_t dynarec64_660F38(dynarec_rv64_t* dyn, uintptr_t addr, uint8_t opcode, 
                     GETEX(x2, 0, 15);
                     simd_forget_fp_reg(dyn, ninst, x6, 0); // forget xmm[0]
                     for (int i = 0; i < 16; ++i) {
-                        LB(x3, xEmu, offsetof(x64emu_t, xmm[0]) + i);
+                        LB(x3, xEmu, XMMOFF(0) + i);
                         BGE(x3, xZR, 12); // continue
                         LBU(x3, wback, fixedaddress + i);
                         SB(x3, gback, gdoffset + i);
@@ -357,7 +357,7 @@ uintptr_t dynarec64_660F38(dynarec_rv64_t* dyn, uintptr_t addr, uint8_t opcode, 
                     GETEX(x2, 0, 12);
                     simd_forget_fp_reg(dyn, ninst, x6, 0);
                     for (int i = 0; i < 4; ++i) {
-                        LW(x3, xEmu, offsetof(x64emu_t, xmm[0]) + i * 4);
+                        LW(x3, xEmu, XMMOFF(0) + i * 4);
                         BGE(x3, xZR, 4 + 4 * 2);
                         LWU(x3, wback, fixedaddress + i * 4);
                         SW(x3, gback, gdoffset + i * 4);
@@ -370,7 +370,7 @@ uintptr_t dynarec64_660F38(dynarec_rv64_t* dyn, uintptr_t addr, uint8_t opcode, 
                     GETEX(x2, 0, 8);
                     simd_forget_fp_reg(dyn, ninst, x6, 0);
                     for (int i = 0; i < 2; ++i) {
-                        LD(x3, xEmu, offsetof(x64emu_t, xmm[0]) + i * 8);
+                        LD(x3, xEmu, XMMOFF(0) + i * 8);
                         BGE(x3, xZR, 4 + 4 * 2);
                         LD(x3, wback, fixedaddress + i * 8);
                         SD(x3, gback, gdoffset + i * 8);
@@ -801,9 +801,9 @@ uintptr_t dynarec64_660F38(dynarec_rv64_t* dyn, uintptr_t addr, uint8_t opcode, 
                     GETG;
                     simd_forget_fp_reg(dyn, ninst, x6, gd);
                     if (MODREG && gd == (nextop & 7) + (rex.b << 3)) {
-                        LD(x3, xEmu, offsetof(x64emu_t, xmm[gd]) + 0);
+                        LD(x3, xEmu, XMMOFF(gd) + 0);
                         SD(x3, xEmu, offsetof(x64emu_t, scratch) + 0);
-                        LD(x3, xEmu, offsetof(x64emu_t, xmm[gd]) + 8);
+                        LD(x3, xEmu, XMMOFF(gd) + 8);
                         SD(x3, xEmu, offsetof(x64emu_t, scratch) + 8);
                     }
                     MOV32w(x1, gd);
@@ -829,9 +829,9 @@ uintptr_t dynarec64_660F38(dynarec_rv64_t* dyn, uintptr_t addr, uint8_t opcode, 
                     GETG;
                     simd_forget_fp_reg(dyn, ninst, x6, gd);
                     if (MODREG && gd == (nextop & 7) + (rex.b << 3)) {
-                        LD(x3, xEmu, offsetof(x64emu_t, xmm[gd]) + 0);
+                        LD(x3, xEmu, XMMOFF(gd) + 0);
                         SD(x3, xEmu, offsetof(x64emu_t, scratch) + 0);
-                        LD(x3, xEmu, offsetof(x64emu_t, xmm[gd]) + 8);
+                        LD(x3, xEmu, XMMOFF(gd) + 8);
                         SD(x3, xEmu, offsetof(x64emu_t, scratch) + 8);
                     }
                     MOV32w(x1, gd);
@@ -851,27 +851,23 @@ uintptr_t dynarec64_660F38(dynarec_rv64_t* dyn, uintptr_t addr, uint8_t opcode, 
                         SET_ELEMENT_WIDTH(x1, VECTOR_SEW32);
                         GETGX_vector(v0, 1, VECTOR_SEW32);
                         GETEX_vector(v1, 0, 0, VECTOR_SEW32);
+                        int state = v0;
                         if (v0 == v1) {
-                            v2 = vpu_get_scratch(dyn);
-                            VMV_V_V(v2, v1);
-                            v1 = v2;
+                            state = vpu_get_scratch(dyn);
+                            VMV_V_V(state, v0);
                         }
                         v2 = vpu_get_scratch(dyn);
-                        VXOR_VV(v2, v2, v2, 1);
-                        VAESDF_VV(v0, v2);
-                        v2 = vpu_get_scratch(dyn);
-                        MOV32w(x4, 0x63636363);
-                        VMV_V_X(v2, x4);
-                        VAESDM_VV(v2, v0);
-                        VXOR_VV(v0, v2, v1, 1);
+                        VMV_V_I(v2, 0);
+                        VAESDM_VV(state, v2);
+                        VXOR_VV(v0, state, v1, VECTOR_UNMASKED);
                         break;
                     }
                     GETG;
                     simd_forget_fp_reg(dyn, ninst, x6, gd);
                     if (MODREG && gd == (nextop & 7) + (rex.b << 3)) {
-                        LD(x3, xEmu, offsetof(x64emu_t, xmm[gd]) + 0);
+                        LD(x3, xEmu, XMMOFF(gd) + 0);
                         SD(x3, xEmu, offsetof(x64emu_t, scratch) + 0);
-                        LD(x3, xEmu, offsetof(x64emu_t, xmm[gd]) + 8);
+                        LD(x3, xEmu, XMMOFF(gd) + 8);
                         SD(x3, xEmu, offsetof(x64emu_t, scratch) + 8);
                     }
                     MOV32w(x1, gd);
@@ -898,9 +894,9 @@ uintptr_t dynarec64_660F38(dynarec_rv64_t* dyn, uintptr_t addr, uint8_t opcode, 
                     GETG;
                     simd_forget_fp_reg(dyn, ninst, x6, gd);
                     if (MODREG && gd == (nextop & 7) + (rex.b << 3)) {
-                        LD(x3, xEmu, offsetof(x64emu_t, xmm[gd]) + 0);
+                        LD(x3, xEmu, XMMOFF(gd) + 0);
                         SD(x3, xEmu, offsetof(x64emu_t, scratch) + 0);
-                        LD(x3, xEmu, offsetof(x64emu_t, xmm[gd]) + 8);
+                        LD(x3, xEmu, XMMOFF(gd) + 8);
                         SD(x3, xEmu, offsetof(x64emu_t, scratch) + 8);
                     }
                     MOV32w(x1, gd);
@@ -927,16 +923,22 @@ uintptr_t dynarec64_660F38(dynarec_rv64_t* dyn, uintptr_t addr, uint8_t opcode, 
                             SLTU(x5, x4, gd);
                             ADD(gd, x4, x3);
                             SLTU(x6, gd, x4);
+                            OR(x5, x5, x6);
                         } else {
-                            ADDW(x4, gd, ed);
-                            ZEROUP(x4);
-                            ZEROUP(gd);
-                            SLTU(x5, x4, gd);
-                            ADDW(gd, x4, x3);
-                            ZEROUP(gd);
-                            SLTU(x6, gd, x4);
+                            if (MODREG) {
+                                ZEXTW2(x5, ed);
+                                ed = x5;
+                            }
+                            if (cpuext.zba) {
+                                ADDUW(x4, gd, ed);
+                            } else {
+                                ZEXTW2(x4, gd);
+                                ADD(x4, x4, ed);
+                            }
+                            ADD(x4, x4, x3);
+                            SRLI(x5, x4, 32);
+                            ZEXTW2(gd, x4);
                         }
-                        OR(x5, x5, x6);
                         ANDI(xFlags, xFlags, ~(1 << F_CF));
                         OR(xFlags, xFlags, x5);
                     } else {
@@ -1398,7 +1400,10 @@ uintptr_t dynarec64_660F38(dynarec_rv64_t* dyn, uintptr_t addr, uint8_t opcode, 
                     GETGX();
                     if (MODREG) {
                         ed = TO_NAT((nextop & 7) + (rex.b << 3));
-                        UP32_WRITE32(ed);
+                        if (rex.w)
+                            UP32_WRITE64(ed);
+                        else
+                            UP32_WRITE32(ed);
                         wback = 0;
                     } else {
                         addr = geted(dyn, addr, ninst, nextop, &wback, x2, x1, &fixedaddress, rex, NULL, 1, 1);
@@ -1585,11 +1590,11 @@ uintptr_t dynarec64_660F38(dynarec_rv64_t* dyn, uintptr_t addr, uint8_t opcode, 
                     GETG;
                     simd_forget_fp_reg(dyn, ninst, x6, gd);
                     simd_forget_fp_reg(dyn, ninst, x6, 0);
-                    ADDI(x3, xEmu, offsetof(x64emu_t, xmm[gd]));
+                    ADDI(x3, xEmu, XMMOFF(gd));
                     if (MODREG) {
                         ed = (nextop & 7) + (rex.b << 3);
                         simd_reflect_fp_reg(dyn, ninst, x6, ed);
-                        ADDI(x1, xEmu, offsetof(x64emu_t, xmm[ed]));
+                        ADDI(x1, xEmu, XMMOFF(ed));
                         ed = x1;
                     } else {
                         addr = geted(dyn, addr, ninst, nextop, &ed, x1, x2, &fixedaddress, rex, NULL, 0, 1);
@@ -1611,21 +1616,21 @@ uintptr_t dynarec64_660F38(dynarec_rv64_t* dyn, uintptr_t addr, uint8_t opcode, 
                                 for (int i = 0; i < 16; ++i) {
                                     BEXTI(x3, x1, i);
                                     NEG(x3, x3);
-                                    SB(x3, xEmu, offsetof(x64emu_t, xmm[0]) + i);
+                                    SB(x3, xEmu, XMMOFF(0) + i);
                                 }
                                 break;
                             case 0b01:
                                 for (int i = 0; i < 8; ++i) {
                                     BEXTI(x3, x1, i);
                                     NEG(x3, x3);
-                                    SH(x3, xEmu, offsetof(x64emu_t, xmm[0]) + i * 2);
+                                    SH(x3, xEmu, XMMOFF(0) + i * 2);
                                 }
                                 break;
                         }
                     } else {
-                        SW(x1, xEmu, offsetof(x64emu_t, xmm[0]));
-                        SW(xZR, xEmu, offsetof(x64emu_t, xmm[0]) + 4);
-                        SD(xZR, xEmu, offsetof(x64emu_t, xmm[0]) + 8);
+                        SW(x1, xEmu, XMMOFF(0));
+                        SW(xZR, xEmu, XMMOFF(0) + 4);
+                        SD(xZR, xEmu, XMMOFF(0) + 8);
                     }
                     break;
                 case 0x61:
@@ -1636,11 +1641,11 @@ uintptr_t dynarec64_660F38(dynarec_rv64_t* dyn, uintptr_t addr, uint8_t opcode, 
                     GETG;
                     SETFLAGS(X_ALL, SF_SET_DF, NAT_FLAGS_NOFUSION);
                     simd_reflect_fp_reg(dyn, ninst, x6, gd);
-                    ADDI(x3, xEmu, offsetof(x64emu_t, xmm[gd]));
+                    ADDI(x3, xEmu, XMMOFF(gd));
                     if (MODREG) {
                         ed = (nextop & 7) + (rex.b << 3);
                         simd_reflect_fp_reg(dyn, ninst, x6, ed);
-                        ADDI(x1, xEmu, offsetof(x64emu_t, xmm[ed]));
+                        ADDI(x1, xEmu, XMMOFF(ed));
                         ed = x1;
                     } else {
                         addr = geted(dyn, addr, ninst, nextop, &ed, x1, x2, &fixedaddress, rex, NULL, 0, 1);
@@ -1679,7 +1684,7 @@ uintptr_t dynarec64_660F38(dynarec_rv64_t* dyn, uintptr_t addr, uint8_t opcode, 
                     if (MODREG) {
                         ed = (nextop & 7) + (rex.b << 3);
                         simd_reflect_fp_reg(dyn, ninst, x6, ed);
-                        ADDI(x1, xEmu, offsetof(x64emu_t, xmm[ed]));
+                        ADDI(x1, xEmu, XMMOFF(ed));
                         ed = x1;
                     } else {
                         addr = geted(dyn, addr, ninst, nextop, &ed, x1, x2, &fixedaddress, rex, NULL, 0, 1);
@@ -1689,7 +1694,7 @@ uintptr_t dynarec64_660F38(dynarec_rv64_t* dyn, uintptr_t addr, uint8_t opcode, 
                             ed = x1;
                         }
                     }
-                    ADDI(x2, xEmu, offsetof(x64emu_t, xmm[gd]));
+                    ADDI(x2, xEmu, XMMOFF(gd));
                     u8 = F8;
                     ADDI(x3, xZR, u8);
                     CALL4(const_sse42_compare_string_implicit_len, x1, ed, x2, x3, 0);
@@ -1699,21 +1704,21 @@ uintptr_t dynarec64_660F38(dynarec_rv64_t* dyn, uintptr_t addr, uint8_t opcode, 
                                 for (int i = 0; i < 16; ++i) {
                                     BEXTI(x3, x1, i);
                                     NEG(x3, x3);
-                                    SB(x3, xEmu, offsetof(x64emu_t, xmm[0]) + i);
+                                    SB(x3, xEmu, XMMOFF(0) + i);
                                 }
                                 break;
                             case 0b01:
                                 for (int i = 0; i < 8; ++i) {
                                     BEXTI(x3, x1, i);
                                     NEG(x3, x3);
-                                    SH(x3, xEmu, offsetof(x64emu_t, xmm[0]) + i * 2);
+                                    SH(x3, xEmu, XMMOFF(0) + i * 2);
                                 }
                                 break;
                         }
                     } else {
-                        SW(x1, xEmu, offsetof(x64emu_t, xmm[0]));
-                        SW(xZR, xEmu, offsetof(x64emu_t, xmm[0]) + 4);
-                        SD(xZR, xEmu, offsetof(x64emu_t, xmm[0]) + 8);
+                        SW(x1, xEmu, XMMOFF(0));
+                        SW(xZR, xEmu, XMMOFF(0) + 4);
+                        SD(xZR, xEmu, XMMOFF(0) + 8);
                     }
                     break;
                 case 0x63:
@@ -1724,11 +1729,11 @@ uintptr_t dynarec64_660F38(dynarec_rv64_t* dyn, uintptr_t addr, uint8_t opcode, 
                     nextop = F8;
                     GETG;
                     simd_reflect_fp_reg(dyn, ninst, x6, gd);
-                    ADDI(x2, xEmu, offsetof(x64emu_t, xmm[gd]));
+                    ADDI(x2, xEmu, XMMOFF(gd));
                     if (MODREG) {
                         ed = (nextop & 7) + (rex.b << 3);
                         simd_reflect_fp_reg(dyn, ninst, x6, ed);
-                        ADDI(x1, xEmu, offsetof(x64emu_t, xmm[ed]));
+                        ADDI(x1, xEmu, XMMOFF(ed));
                         ed = x1;
                     } else {
                         addr = geted(dyn, addr, ninst, nextop, &ed, x1, x5, &fixedaddress, rex, NULL, 0, 1);

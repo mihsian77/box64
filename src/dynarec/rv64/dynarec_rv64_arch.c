@@ -92,17 +92,24 @@ typedef struct arch_build_s
 
 static int arch_build(dynarec_rv64_t* dyn, int ninst, arch_build_t* arch)
 {
+    const instruction_rv64_t* inst = &dyn->insts[ninst == -1 ? 0 : ninst];
     memset(arch, 0, sizeof(arch_build_t));
-    flagcache_t f = dyn->insts[ninst].f_entry;
+    flagcache_t f = inst->f_entry;
     if (f == status_set || f == status_unk) {
         arch->flags = 1;
         arch->flags_.defered = 1;
     }
     // opcode can handle unaligned
-    arch->unaligned = dyn->insts[ninst].unaligned;
-    arch->rsp = dyn->insts[ninst].rsp_entry;
-    arch->up32 = dyn->insts[ninst].up32_pending;
-    extcache_t* e = &dyn->insts[ninst].e;
+    arch->unaligned = inst->unaligned;
+    arch->rsp = inst->rsp_entry;
+    arch->up32 = inst->up32_pending;
+    const extcache_t* e = &inst->e;
+    extcache_t entry_cache;
+    if (ninst == -1) {
+        entry_cache = inst->e;
+        extcacheUnwind(&entry_cache);
+        e = &entry_cache;
+    }
     for (int i = 0; i < 32; ++i) {
         if (!e->extcache[i].t)
             continue;
@@ -183,13 +190,13 @@ size_t get_size_arch(dynarec_rv64_t* dyn)
     int nseq = 0;
     int last = 0;
     if(!dyn->size) return 0;
-    for(int i=0; i<dyn->size; ++i) {
-        if (i && seq < 1023 && arch_same_state(&dyn->insts[i], &dyn->insts[i - 1])) {
+    for (int i = -1; i < dyn->size; ++i) {
+        if (i > 0 && seq < 1023 && arch_same_state(&dyn->insts[i], &dyn->insts[i - 1])) {
             ++seq;
             continue;
         }
         last = arch_build(dyn, i, &build);
-        if((!memcmp(&build, &previous, sizeof(arch_build_t))) && (seq<((1<<10)-1)) && i) {
+        if (i != -1 && seq < 1023 && !memcmp(&build, &previous, sizeof(arch_build_t))) {
             // same sequence, increment
             ++seq;
         } else {
@@ -314,13 +321,13 @@ void* populate_arch(dynarec_rv64_t* dyn, void* p, size_t sz)
     arch_arch_t* arch = p;
     arch_arch_t* next = p;
     int seq = 0;
-    for(int i=0; i<dyn->size; ++i) {
-        if (i && seq < 1023 && arch_same_state(&dyn->insts[i], &dyn->insts[i - 1])) {
+    for (int i = -1; i < dyn->size; ++i) {
+        if (i > 0 && seq < 1023 && arch_same_state(&dyn->insts[i], &dyn->insts[i - 1])) {
             arch->seq = ++seq;
             continue;
         }
         arch_build(dyn, i, &build);
-        if((!memcmp(&build, &previous, sizeof(arch_build_t))) && (seq<((1<<10)-1)) && i) {
+        if (i != -1 && seq < 1023 && !memcmp(&build, &previous, sizeof(arch_build_t))) {
             // same sequence, increment
             seq++;
             arch->seq = seq;
@@ -338,18 +345,20 @@ void* populate_arch(dynarec_rv64_t* dyn, void* p, size_t sz)
 
 void adjust_arch(dynablock_t* db, x64emu_t* emu, ucontext_t* p, uintptr_t x64pc)
 {
-    if(!db->arch_size || !db->arch)
+    if (!db->arch_size || !db->arch)
         return;
     int ninst = getX64AddressInst(db, x64pc);
     dynarec_log(LOG_INFO, "adjust_arch(...), db=%p, x64pc=%p, nints=%d", db, (void*)x64pc, ninst);
-    if(ninst<0 || ninst >= db->isize) {
-    dynarec_log(LOG_INFO, "\n");
+    if (ninst < 0 || ninst >= db->isize) {
+        dynarec_log(LOG_INFO, "\n");
         return;
     }
-    if(ninst==0) {
-    dynarec_log(LOG_INFO, "\n");
+    if (ninst == 0) {
+        dynarec_log(LOG_INFO, "\n");
         CHECK_FLAGS(emu);
-        return;
+        // An interrupt in the prefix can arrive before the cache is loaded.
+        if (p->uc_mcontext.__gregs[REG_PC] < (uintptr_t)db->block + db->prefixsize)
+            return;
     }
     // look for state at ninst.
     arch_arch_t* arch = db->arch;
@@ -359,7 +368,7 @@ void adjust_arch(dynablock_t* db, x64emu_t* emu, ucontext_t* p, uintptr_t x64pc)
     #define GO(A) arch_##A##_t* A = NULL;
     SUPER()
     #undef GO
-    int i = -1;
+    int i = -2;
     while(i<ninst) {
         arch = next;
         if(i<ninst-1) prev_arch = arch;
@@ -399,18 +408,18 @@ void adjust_arch(dynablock_t* db, x64emu_t* emu, ucontext_t* p, uintptr_t x64pc)
                     uint8_t vbuf[32];
                     unsigned valid = sse->valid[i] & ~sse->zero[i];
                     if (valid && read_vector_reg(vframe, vlenb, sse->reg[i], vbuf, 16)) {
-                        if (valid & SIMD_LO32) memcpy((uint8_t*)&emu->xmm[i], vbuf, 4);
-                        if (valid & SIMD_HI32) memcpy((uint8_t*)&emu->xmm[i] + 4, vbuf + 4, 4);
-                        if (valid & SIMD_HI64) memcpy((uint8_t*)&emu->xmm[i] + 8, vbuf + 8, 8);
+                        if (valid & SIMD_LO32) memcpy((uint8_t*)getXMM(emu, i), vbuf, 4);
+                        if (valid & SIMD_HI32) memcpy((uint8_t*)getXMM(emu, i) + 4, vbuf + 4, 4);
+                        if (valid & SIMD_HI64) memcpy((uint8_t*)getXMM(emu, i) + 8, vbuf + 8, 8);
                     }
-                    if (sse->zero[i] & SIMD_LO32) emu->xmm[i].ud[0] = 0;
-                    if (sse->zero[i] & SIMD_HI32) emu->xmm[i].ud[1] = 0;
-                    if (sse->zero[i] & SIMD_HI64) emu->xmm[i].q[1] = 0;
+                    if (sse->zero[i] & SIMD_LO32) getXMM(emu, i)->ud[0] = 0;
+                    if (sse->zero[i] & SIMD_HI32) getXMM(emu, i)->ud[1] = 0;
+                    if (sse->zero[i] & SIMD_HI64) getXMM(emu, i)->q[1] = 0;
                 } else if (sse->single[i]) {
                     uint64_t raw = p->uc_mcontext.__fpregs.__d.__f[sse->reg[i] & 31];
-                    *(uint32_t*)&emu->xmm[i] = (uint32_t)raw;
+                    *(uint32_t*)getXMM(emu, i) = (uint32_t)raw;
                 } else {
-                    emu->xmm[i].q[0] = p->uc_mcontext.__fpregs.__d.__f[sse->reg[i] & 31];
+                    getXMM(emu, i)->q[0] = p->uc_mcontext.__fpregs.__d.__f[sse->reg[i] & 31];
                 }
             }
         }
@@ -420,10 +429,10 @@ void adjust_arch(dynablock_t* db, x64emu_t* emu, ucontext_t* p, uintptr_t x64pc)
                 if (((ymm->ymm >> i) & 1) && sse && ((sse->vector >> i) & 1)) {
                     uint8_t vbuf[32];
                     if (read_vector_reg(vframe, vlenb, sse->reg[i], vbuf, 32))
-                        memcpy(&emu->ymm[i], vbuf + 16, 16);
+                        memcpy(getYMM(emu, i), vbuf + 16, 16);
                 }
                 if ((ymm->ymm0 >> i) & 1)
-                    emu->ymm[i].q[0] = emu->ymm[i].q[1] = 0;
+                    getYMM(emu, i)->q[0] = getYMM(emu, i)->q[1] = 0;
             }
         }
         if (mmx) {
@@ -492,7 +501,7 @@ int arch_unaligned(dynablock_t* db, uintptr_t x64pc)
     // look for state at ninst
     arch_arch_t* arch = db->arch;
     arch_arch_t* next = arch;
-    int i = -1;
+    int i = -2;
     while(i<ninst) {
         arch = next;
         i += 1+arch->seq;

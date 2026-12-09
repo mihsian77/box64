@@ -660,7 +660,7 @@ uintptr_t dynarec64_AVX_66_0F38(dynarec_rv64_t* dyn, uintptr_t addr, uintptr_t i
             if (MODREG) {
                 ed = (nextop & 7) + (rex.b << 3);
                 simd_forget_fp_reg(dyn, ninst, x3, ed);
-                ADDI(x3, xEmu, offsetof(x64emu_t, xmm[ed]));
+                ADDI(x3, xEmu, XMMOFF(ed));
             } else {
                 SMREAD();
                 addr = geted(dyn, addr, ninst, nextop, &wback, x2, x1, &fixedaddress, rex, NULL, 0, 0);
@@ -696,8 +696,8 @@ uintptr_t dynarec64_AVX_66_0F38(dynarec_rv64_t* dyn, uintptr_t addr, uintptr_t i
                 LD(x4, wback, fixedaddress + 8);
                 SD(x3, x6, 0);
                 SD(x4, x6, 8);
-                LD(x3, wback, fixedaddress + offsetof(x64emu_t, ymm) - offsetof(x64emu_t, xmm));
-                LD(x4, wback, fixedaddress + offsetof(x64emu_t, ymm) - offsetof(x64emu_t, xmm) + 8);
+                LD(x3, wback, YMMOFF(ed));
+                LD(x4, wback, YMMOFF(ed) + 8);
                 SD(x3, x6, 16);
                 SD(x4, x6, 24);
                 wback = x6;
@@ -1496,8 +1496,8 @@ uintptr_t dynarec64_AVX_66_0F38(dynarec_rv64_t* dyn, uintptr_t addr, uintptr_t i
                 LD(x4, wback, fixedaddress + 8);
                 SD(x3, x6, 0);
                 SD(x4, x6, 8);
-                LD(x3, wback, fixedaddress + offsetof(x64emu_t, ymm) - offsetof(x64emu_t, xmm));
-                LD(x4, wback, fixedaddress + offsetof(x64emu_t, ymm) - offsetof(x64emu_t, xmm) + 8);
+                LD(x3, wback, YMMOFF(ed));
+                LD(x4, wback, YMMOFF(ed) + 8);
                 SD(x3, x6, 16);
                 SD(x4, x6, 24);
                 wback = x6;
@@ -2431,13 +2431,9 @@ uintptr_t dynarec64_AVX_66_0F38(dynarec_rv64_t* dyn, uintptr_t addr, uintptr_t i
                     VLE32_V(v1, ed, VECTOR_UNMASKED, VECTOR_NFIELD1);
                 }
                 v2 = vpu_get_scratch(dyn);
-                VXOR_VV(v2, v2, v2, 1);
-                VAESDF_VV(v0, v2);
-                v2 = vpu_get_scratch(dyn);
-                MOV32w(x4, 0x63636363);
-                VMV_V_X(v2, x4);
-                VAESDM_VV(v2, v0);
-                VXOR_VV(v0, v2, v1, 1);
+                VMV_V_I(v2, 0);
+                VAESDM_VV(v0, v2);
+                VXOR_VV(v0, v0, v1, VECTOR_UNMASKED);
                 simd_store_reg(dyn, ninst, x1, v0, gd, 16 << vex.l, VECTOR_SEW32);
                 break;
             }
@@ -2570,9 +2566,8 @@ uintptr_t dynarec64_AVX_66_0F38(dynarec_rv64_t* dyn, uintptr_t addr, uintptr_t i
             nextop = F8;
             GETGDd;
             GETED(0);
-            GETVD;
-            ANDI(x5, vd, rex.w ? 0x3f : 0x1f);
-            SLLxw(gd, ed, x5);
+            vd = TO_NAT(vex.v);
+            SLLxw(gd, ed, vd);
             break;
         default:
             DEFAULT;

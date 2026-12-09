@@ -123,7 +123,7 @@ int sigbus_specialcases(siginfo_t* info, void * ucntx, void* pc, void* _fpsimd, 
     if(ARCH_UNALIGNED(db, x64pc))
         /*return*/ mark_db_unaligned(db, x64pc);    // don't force an exit for now
 #endif
-#ifdef ARM64
+#if defined(DYNAREC) && defined(ARM64)
     ucontext_t *p = (ucontext_t *)ucntx;
     uint32_t opcode = *(uint32_t*)pc;
     struct fpsimd_context *fpsimd = (struct fpsimd_context *)_fpsimd;
@@ -620,7 +620,7 @@ int sigbus_specialcases(siginfo_t* info, void * ucntx, void* pc, void* _fpsimd, 
         printf_log(LOG_INFO, "Unsupported SIGBUS special cases with pc=%p, opcode=%x (%s)\n", pc, opcode, arm64_print(opcode, (uintptr_t)pc));
     }
 #undef CHECK_ALIGNED
-#elif defined(LA64)
+#elif defined(DYNAREC) && defined(LA64)
     ucontext_t *p = (ucontext_t *)ucntx;
     uint32_t inst = *(uint32_t*)pc;
 
@@ -678,7 +678,7 @@ int sigbus_specialcases(siginfo_t* info, void * ucntx, void* pc, void* _fpsimd, 
     } else {
         printf_log(LOG_NONE, "Unsupported SIGBUS special cases with pc=%p, opcode=%x (%s)\n", pc, inst, la64_print(inst, (uintptr_t)pc));
     }
-#elif RV64
+#elif defined(DYNAREC) && defined(RV64)
 #define GET_FIELD(v, high, low) (((v) >> low) & ((1ULL << (high - low + 1)) - 1))
 #define SIGN_EXT(val, val_sz) (((int32_t)(val) << (32 - (val_sz))) >> (32 - (val_sz)))
 
@@ -933,6 +933,19 @@ void mctx2emu(x64emu_t* emu, x64_mcontext_t* ctx)
     #undef GO
 }
 #ifdef DYNAREC
+#if defined(ARM64) && !defined(BOX64EC)
+void arm64_restore_signal_rounding(ucontext_t* context)
+{
+    const uintptr_t frame = CONTEXT_REG(context, xSavedSP);
+    const uint64_t saved_fpcr = *(const uint64_t*)(frame + ARM64_FRAME_FPCR_OFFSET);
+    uint64_t fpcr;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(fpcr));
+    const uint64_t changed = (fpcr ^ saved_fpcr) & ARM64_FPCR_RMODE_MASK;
+    if (changed)
+        __asm__ volatile("msr fpcr, %0" :: "r"(fpcr ^ changed));
+}
+#endif
+
 void copyEmu2USignalCTXreg(ucontext_t* p, x64emu_t* emu, void* new_pc)
 {
     CONTEXT_REG(p, xR8) = R_R8;
@@ -957,6 +970,21 @@ void copyEmu2USignalCTXreg(ucontext_t* p, x64emu_t* emu, void* new_pc)
     if (cpuext.lbt) {
         uint64_t f = emu->eflags.x64;
         __asm__ __volatile__("x86mtflag %0, 0b111111" : : "r"(f));
+        // the kernel restores the LBT state from the signal frame on sigreturn,
+        // so keep its eflags in sync with the native flags set above
+        #ifndef LA64_ABI_1
+        struct sctx_info* info = (struct sctx_info*)p->uc_mcontext.__extcontext;
+        while (info->magic) {
+            if (info->magic == LBT_CTX_MAGIC) {
+                struct lbt_context* lbt_ctx = (struct lbt_context*)((uintptr_t)info + sizeof(struct sctx_info));
+                lbt_ctx->eflags = (uint32_t)(f & 0b100011010101);
+                break;
+            }
+            info = (struct sctx_info*)((uintptr_t)info + info->size);
+        }
+        #else
+        *(uint32_t*)(((struct sigcontext*)&p->uc_mcontext)->sc_reserved) = (uint32_t)(f & 0b100011010101);
+        #endif
     }
     #endif
     #ifdef RV64

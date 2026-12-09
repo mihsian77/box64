@@ -679,7 +679,7 @@ void call_c(dynarec_la64_t* dyn, int ninst, la64_consts_t fnc, int reg, int ret,
     dyn->last_ip = 0;
 }
 
-void call_n(dynarec_la64_t* dyn, int ninst, void* fnc, int w, int nofpu)
+void call_n(dynarec_la64_t* dyn, int ninst, void* fnc, int w, int nofpu, uintptr_t retaddr)
 {
     MAYUSE(fnc);
     dyn->insts[ninst].host_call = 1;
@@ -689,6 +689,9 @@ void call_n(dynarec_la64_t* dyn, int ninst, void* fnc, int w, int nofpu)
     ST_D(xRSP, xEmu, offsetof(x64emu_t, regs[_SP]));
     ST_D(xRBP, xEmu, offsetof(x64emu_t, regs[_BP]));
     ST_D(xRBX, xEmu, offsetof(x64emu_t, regs[_BX]));
+    // publish RIP for signals in native code.
+    MOV64x(x3, retaddr);
+    ST_D(x3, xEmu, offsetof(x64emu_t, ip));
     dyn->insts[ninst].call_window = dyn->native_size - dyn->insts[ninst].address;
     int nfp = (abs(w) & 15) - 1;
     if (nfp > 0)
@@ -1673,6 +1676,7 @@ int avx_get_reg(dynarec_la64_t* dyn, int ninst, int s1, int a, int forwrite, int
     if (forwrite) dyn->lsx.avxcache[a].write = 1;
     dyn->lsx.avxcache[a].upper_zero_pending = 0;
     if (width == LSX_AVX_WIDTH_128 && forwrite) {
+        dyn->lsx.xmm_load |= 1 << a;
         VLD(ret, xEmu, offsetof(x64emu_t, xmm[a]));
         dyn->lsx.avxcache[a].upper_zero_pending = 1;
     } else {
@@ -2350,6 +2354,18 @@ static void fpuCacheTransform(dynarec_la64_t* dyn, int ninst, int s1, int s2, in
     }
     lsxcache_t cache_i2 = dyn->insts[i2].lsx;
     lsxcacheUnwind(&cache_i2);
+
+    if (!cache_i2.stack) {
+        int purge = 1;
+        for (int i = 0; i < 24 && purge; ++i)
+            if (cache_i2.lsxcache[i].v)
+                purge = 0;
+        if (purge) {
+            fpu_purgecache(dyn, ninst, 1, s1, s2, s3);
+            MESSAGE(LOG_DUMP, "\t---- Cache Transform\n");
+            return;
+        }
+    }
 
     int stack_cnt = dyn->lsx.stack_next;
     int s3_top = 0xffff;

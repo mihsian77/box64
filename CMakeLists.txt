@@ -45,8 +45,8 @@ option(BAD_PKILL "Set to ON to activate the workaround for incoherent pthread_ki
 option(SW64 "Set ON if targeting an SW64 based device" ${SW64})
 option(CI "Set to ON if running in CI" ${CI})
 option(WITH_MOLD "Set to ON to use with mold" ${WITH_MOLD})
-option(BOX32 "Set to ON to add Linux 32bits support" ${BOX32})
-option(BOX32_BINFMT "Also setup binfmt integration for box32" ${BOX32_BINFMT})
+option(BOX32 "Set to ON to add Linux 32bits support" ON)
+option(BOX32_BINFMT "Also setup binfmt integration for box32" ${BOX32})
 option(LARCH64_ABI_1 "Set to ON if building for Loongarch64 ABI 1.0 system" ${LARCH64_ABI_1})
 option(GDBJIT "Set to ON to enable GDB JIT support" ${GDBJIT})
 option(WOW64 "Set to ON if you want a WOW64 PE build in addition")
@@ -134,6 +134,15 @@ option(PPC64LE_DYNAREC "Set to ON to use PPC64LE Dynamic Recompilation" ${PPC64L
 option(STATICBUILD "Set to ON to have a static build (Warning, not working)" ${STATICBUILD})
 option(NO_LIB_INSTALL "Set ON to not install a few x86_64 libs that are used by many program" ${NO_LIB_INSTALL})
 option(NO_CONF_INSTALL "Set ON to not install config files" ${NO_CONF_INSTALL})
+
+# Box32 is not supported on static, Android or Termux builds
+if(STATICBUILD OR ANDROID OR TERMUX OR WINLATOR_GLIBC)
+    if(BOX32)
+        message(STATUS "Box32 is not supported on this target, disabling it")
+    endif()
+    set(BOX32 OFF CACHE BOOL "" FORCE)
+    set(BOX32_BINFMT OFF CACHE BOOL "" FORCE)
+endif()
 
 set(BOX64_PYTHON_MIN_VERSION 3.7)
 if(${CMAKE_VERSION} VERSION_LESS "3.12.2")
@@ -387,6 +396,7 @@ set(BOX64_ROOT ${CMAKE_SOURCE_DIR})
 add_definitions(-std=gnu11 -funwind-tables -fvisibility=hidden)
 add_definitions(-D_GNU_SOURCE=1)
 add_definitions(-D_FILE_OFFSET_BITS=64)
+list(APPEND CMAKE_REQUIRED_DEFINITIONS -D_GNU_SOURCE)
 
 if(USE_CCACHE)
     find_program(CCACHE_FOUND ccache)
@@ -417,6 +427,8 @@ add_custom_target(generate_dynacache_hashes
     BYPRODUCTS "${DYNACACHE_HASH_HEADER}"
     VERBATIM
 )
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/LibcChecks.cmake)
 
 # generated files
 set_source_files_properties(
@@ -477,6 +489,8 @@ set(ELFLOADER_SRC
     "${BOX64_ROOT}/src/libtools/syscall_user_dispatch.c"
     "${BOX64_ROOT}/src/libtools/decopcode.c"
     "${BOX64_ROOT}/src/libtools/threads.c"
+    "${BOX64_ROOT}/src/libtools/libc.c"
+    "${BOX64_ROOT}/src/libtools/hbreak.c"
     "${BOX64_ROOT}/src/steamwebhelper.c"
     "${BOX64_ROOT}/src/tools/bitutils.c"
     "${BOX64_ROOT}/src/tools/box64stack.c"
@@ -1390,6 +1404,8 @@ if(NOT NOBOX64)
     endif()
     target_link_libraries(${BOX64} interpreter)
 
+    include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/MuslCompatLibs.cmake)
+
     if(${CMAKE_VERSION} VERSION_LESS "3.13")
         if(NOT NOLOADADDR)
             if(CMAKE_C_COMPILER_ID STREQUAL "Clang" OR WITH_MOLD)
@@ -1652,7 +1668,7 @@ if(BUNDLE_X86_LIBS)
     install(CODE "
         message(STATUS \"Installing the x86 and x86_64 libraries bundle\")
         execute_process(
-            COMMAND \"${BOX64_ROOT}/box64-bundle-x86-libs.sh\" --install
+            COMMAND \"${BOX64_ROOT}/bundle/box64-bundle-x86-libs.sh\" --install
             WORKING_DIRECTORY \"${BOX64_ROOT}\"
             RESULT_VARIABLE BUNDLE_X86_LIBS_RESULT)
         if(NOT BUNDLE_X86_LIBS_RESULT EQUAL 0)

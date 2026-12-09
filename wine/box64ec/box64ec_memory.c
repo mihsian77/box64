@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: MIT
+#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
+#include <windows.h>
+#include <ntstatus.h>
+#include <winternl.h>
 #include "box64ec_private.h"
+#include "box64context.h"
 #include "custommem.h"
+#include "debug.h"
+#include "env.h"
 #include "os.h"
+#include "volatile_fences.h"
 #include "wine/compiler.h"
 
 int Box64EC_IsEcCode(uintptr_t address)
@@ -121,26 +129,10 @@ static int user_range(const void* address, SIZE_T size)
 }
 #endif
 
-void WINAPI NotifyMemoryProtect(void* address, SIZE_T size, ULONG protection, BOOL is_post, NTSTATUS status)
+static void set_guest_protection(void* address, SIZE_T size, ULONG protection)
 {
-    box64ec_thr_t* thread = Box64EC_GetThreadState();
     uint32_t prot = 0;
 
-    if (!thread || thread->internal_map_depth)
-        return;
-#ifdef DYNAREC
-    // Wine returns the old protection and VirtualQuery the new one: the guest must not see the write
-    // protection of its blocks there, so lift it before (the blocks are checked again when they run)
-    if (!is_post) {
-        if (user_range(address, size)) {
-            forget_native_targets((uintptr_t)address, size);
-            unprotectDB((uintptr_t)address, size, 1);
-        }
-        return;
-    }
-#endif
-    if (!is_post || status)
-        return;
     if (!(protection & PAGE_GUARD))
         switch (protection & 0xff) {
             case PAGE_READONLY: prot = PROT_READ; break;
@@ -157,6 +149,54 @@ void WINAPI NotifyMemoryProtect(void* address, SIZE_T size, ULONG protection, BO
         drop_blocks((uintptr_t)address, size);
 #endif
     updateProtection((uintptr_t)address, size, prot);
+}
+
+void WINAPI NotifyMemoryProtect(void* address, SIZE_T size, ULONG protection, BOOL is_post, NTSTATUS status)
+{
+    box64ec_thr_t* thread = Box64EC_GetThreadState();
+
+    if (!thread || thread->internal_map_depth)
+        return;
+#ifdef DYNAREC
+    // Wine returns the old protection and VirtualQuery the new one: the guest must not see the write
+    // protection of its blocks there, so lift it before (the blocks are checked again when they run)
+    if (!is_post) {
+        if (user_range(address, size)) {
+            forget_native_targets((uintptr_t)address, size);
+            unprotectDB((uintptr_t)address, size, 1);
+        }
+        return;
+    }
+#endif
+    if (!is_post || status)
+        return;
+    set_guest_protection(address, size, protection);
+}
+
+// MEM_COMMIT over committed pages sets a new protection and MEM_RESET discards their contents, both without
+// NotifyMemoryProtect: V8 reuses its code pages this way, so their blocks must be checked again too
+void WINAPI NotifyMemoryAlloc(void* address, SIZE_T size, ULONG type, ULONG protection, BOOL is_post, NTSTATUS status)
+{
+    box64ec_thr_t* thread = Box64EC_GetThreadState();
+    int exec = protection & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY);
+
+    // only code is concerned: Wine commits heap pages with its heap lock held, and the
+    // protection records can allocate under mutex_blocks, whose holder may need that heap
+    if (!address || !thread || thread->internal_map_depth || !((type & MEM_RESET) || ((type & MEM_COMMIT) && exec)))
+        return;
+    if (is_post && status)
+        return;
+#ifdef DYNAREC
+    // again after a reset: a block checked between the pre hook and the discard is stale too
+    if (!is_post || (type & MEM_RESET)) {
+        if (user_range(address, size)) {
+            forget_native_targets((uintptr_t)address, size);
+            unprotectDB((uintptr_t)address, size, 1);
+        }
+    }
+#endif
+    if (is_post && !(type & MEM_RESET))
+        set_guest_protection(address, size, protection);
 }
 
 // the kernel side of these cannot take a write fault on a page protected for its blocks
@@ -188,6 +228,81 @@ void WINAPI BTCpu64NotifyMemoryDirty(void* address, SIZE_T size)
 #endif
 }
 
+NTSYSAPI PIMAGE_NT_HEADERS WINAPI RtlImageNtHeader(HMODULE);
+NTSYSAPI void* WINAPI RtlImageDirectoryEntryToData(HMODULE, BOOLEAN, USHORT, ULONG*);
+
+// IMAGE_VOLATILE_METADATA, missing in the llvm-mingw headers
+typedef struct {
+    DWORD size, version;
+    DWORD access_rva, access_size;      // DWORD RVAs
+    DWORD range_rva, range_size;        // DWORD RVA and size pairs
+} volatile_metadata_t;
+
+static int in_image(const IMAGE_NT_HEADERS* nt, uint64_t rva, uint64_t size)
+{
+    return rva <= nt->OptionalHeader.SizeOfImage && size <= nt->OptionalHeader.SizeOfImage - rva;
+}
+
+// The volatile metadata of a mapped image: Box64EC has no file to read it from, as ParseVolatileMetadata does
+void Box64EC_RegisterVolatileMetadata(void* image, int relocated)
+{
+    PIMAGE_NT_HEADERS nt = RtlImageNtHeader(image);
+    uintptr_t base = (uintptr_t)image;
+    size_t config_size = offsetof(IMAGE_LOAD_CONFIG_DIRECTORY64, VolatileMetadataPointer) + sizeof(ULONGLONG);
+    ULONG size;
+
+    if (!nt || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR64_MAGIC)
+        return;
+    IMAGE_LOAD_CONFIG_DIRECTORY64* config = RtlImageDirectoryEntryToData(image, TRUE, IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG, &size);
+    if (!config || !in_image(nt, (uintptr_t)config - base, config_size) || config->Size < config_size || !config->VolatileMetadataPointer)
+        return;
+    // the loader relocates the pointer without updating ImageBase, and Wine reports a mapping before that
+    uint64_t rva = config->VolatileMetadataPointer - (relocated ? base : nt->OptionalHeader.ImageBase);
+    if (!in_image(nt, rva, sizeof(volatile_metadata_t)))
+        return;
+    const volatile_metadata_t* metadata = (const volatile_metadata_t*)(base + rva);
+    if (!in_image(nt, metadata->access_rva, metadata->access_size) || !in_image(nt, metadata->range_rva, metadata->range_size))
+        return;
+    printf_log(LOG_INFO, "Parsing volatile metadata of image loaded at %p\n", image);
+    const DWORD* access = (const DWORD*)(base + metadata->access_rva);
+    for (DWORD i = 0; i < metadata->access_size / sizeof(DWORD); ++i)
+        if (in_image(nt, access[i], 1))
+            VolatileFenceAddMetadataPoint(base + access[i]);
+    const DWORD* range = (const DWORD*)(base + metadata->range_rva);
+    for (DWORD i = 0; i < metadata->range_size / (2 * sizeof(DWORD)); ++i, range += 2)
+        if (in_image(nt, range[0], range[1]))     // a range past the image would outlive its unmapping
+            VolatileFenceAddRange(VOLATILE_RANGE_METADATA, base + range[0], base + range[0] + range[1]);
+}
+
+// Wine calls this for each image it maps: it carries volatile metadata, and UnityPlayer.dll needs the BOX64_UNITY memory ordering hack
+NTSTATUS WINAPI NotifyMapViewOfSection(void* unknown1, void* address, void* unknown2, SIZE_T size,
+                                       ULONG allocation, ULONG protection)
+{
+    struct {
+        UNICODE_STRING name;
+        WCHAR path[1024];     // deep game install paths
+    } mapped = {0};
+    const WCHAR* base;
+    const WCHAR* end;
+
+    mutex_lock(&my_context->mutex_dyndump); // the dynarec reads the ranges while filling a block under this lock
+    Box64EC_RegisterVolatileMetadata(address, 0);
+    mutex_unlock(&my_context->mutex_dyndump);
+    if (!BOX64ENV(unityplayer) || BOX64ENV(unity) ||
+        NtQueryVirtualMemory(NtCurrentProcess(), address, MemoryMappedFilenameInformation, &mapped, sizeof(mapped), NULL))
+        return STATUS_SUCCESS;
+    base = mapped.name.Buffer;
+    end = base + mapped.name.Length / sizeof(WCHAR);
+    for (const WCHAR* c = base; c < end; ++c)
+        if (*c == L'\\')
+            base = c + 1;
+    if (end - base == 15 && !_wcsnicmp(base, L"unityplayer.dll", 15)) {
+        SET_BOX64ENV(unity, 1);
+        printf_log(LOG_INFO, "Detected UnityPlayer.dll\n");
+    }
+    return STATUS_SUCCESS;
+}
+
 void WINAPI NotifyUnmapViewOfSection(void* address, BOOL is_post, NTSTATUS status)
 {
     box64ec_thr_t* thread = Box64EC_GetThreadState();
@@ -196,6 +311,10 @@ void WINAPI NotifyUnmapViewOfSection(void* address, BOOL is_post, NTSTATUS statu
 
     if (is_post || !thread || thread->internal_map_depth)
         return;
-    if (get_allocation_range(address, &start, &length))
+    if (get_allocation_range(address, &start, &length)) {
         drop_blocks(start, length);
+        mutex_lock(&my_context->mutex_dyndump);
+        VolatileFenceRemoveMetadataRange(start, start + length);
+        mutex_unlock(&my_context->mutex_dyndump);
+    }
 }

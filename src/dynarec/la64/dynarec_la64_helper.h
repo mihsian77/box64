@@ -285,10 +285,12 @@ static inline int xmm_scalar_begin(dynarec_la64_t* dyn, int ninst, xmm_scalar_t*
 
 static inline void xmm_scalar_end(dynarec_la64_t* dyn, int ninst, const xmm_scalar_t* scalar)
 {
+    if (scalar->renamed) {
+        xmm_scalar_merge(dyn, ninst, scalar->guest_dst);
+        return;
+    }
     dyn->lsx.ssecache[scalar->guest_dst].write = 1;
     dyn->lsx.lsxcache[scalar->host_dst].t = LSX_CACHE_XMMW;
-    if (scalar->renamed)
-        return;
     if (scalar->host_dst == scalar->result)
         return;
     if (scalar->upper_policy == XMM_UPPER_CLEAR && !scalar->preserved_dead)
@@ -2003,7 +2005,7 @@ void jump_to_next(dynarec_la64_t* dyn, uintptr_t ip, int reg, int ninst, int is3
 void ret_to_next(dynarec_la64_t* dyn, uintptr_t ip, int ninst, rex_t rex);
 void iret_to_next(dynarec_la64_t* dyn, uintptr_t ip, int ninst, int is32bits, int is64bits);
 void call_c(dynarec_la64_t* dyn, int ninst, la64_consts_t fnc, int reg, int ret, int saveflags, int save_reg, int arg1, int arg2, int arg3, int arg4, int arg5, int arg6);
-void call_n(dynarec_la64_t* dyn, int ninst, void* fnc, int w, int nofpu);
+void call_n(dynarec_la64_t* dyn, int ninst, void* fnc, int w, int nofpu, uintptr_t retaddr);
 void grab_segdata(dynarec_la64_t* dyn, uintptr_t addr, int ninst, int reg, int segment);
 void emit_adc16(dynarec_la64_t* dyn, int ninst, int s1, int s2, int s3, int s4, int s5);
 void emit_adc32(dynarec_la64_t* dyn, int ninst, rex_t rex, int s1, int s2, int s3, int s4, int s5, int s6);

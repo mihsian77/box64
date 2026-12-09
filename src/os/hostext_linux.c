@@ -15,7 +15,7 @@
 #include <asm/cputable.h>
 #endif
 
-#ifdef RV64
+#if defined(RV64) && defined(DYNAREC)
 #include <setjmp.h>
 #include <signal.h>
 #include <sys/mman.h>
@@ -35,7 +35,7 @@ static int Check(void* block)
 {
     static uint64_t buf[2] = {0};
     // Clear instruction cache
-    __clear_cache(block, block+box64_pagesize);
+    __builtin___clear_cache(block, block+box64_pagesize);
     // Setup SIGILL signal handler
     __sighandler_t old = signal(SIGILL, detect_sigill);
     if(sigsetjmp(sigbuf, 1)) {
@@ -133,6 +133,13 @@ void rv64Detect(void)
     cpuext.zicond = Check(my_block);
 
     block = (uint32_t*)my_block;
+    FMVWX(0, xZR);
+    FROUNDS(0, 0, RD_RNE, 0);
+    ADDI(A0, xZR, 42);
+    BR(xRA);
+    cpuext.zfa = Check(my_block);
+
+    block = (uint32_t*)my_block;
     CSRRS(xZR, xZR, 0xc22 /* vlenb */);
     ADDI(A0, xZR, 42);
     BR(xRA);
@@ -173,7 +180,7 @@ void rv64Detect(void)
 
         block = (uint32_t*)my_block;
         VSETIVLI(x5, 4, (VECTOR_SEW32 << 3) | VECTOR_LMUL1); // vsetivli x5, 4, e32, m1
-        VROR_VI(3, 4, 1, 1);                                 // vror.vi v3, v4, 1
+        VWSLL_VI(2, 4, 1, VECTOR_UNMASKED);
         ADDI(A0, xZR, 42);
         BR(xRA);
         cpuext.zvbb = Check(my_block);
@@ -235,6 +242,10 @@ int DetectHostCpuFeatures(void)
         if(hwcap&HWCAP_FLAGM)
             cpuext.flagm = 1;
         #endif
+        #ifdef HWCAP_FCMA
+        if(hwcap&HWCAP_FCMA)
+            cpuext.fcma = 1;
+        #endif
         #ifdef HWCAP_LRCPC
         if(hwcap&HWCAP_LRCPC)
             cpuext.lrcpc = 1;
@@ -275,6 +286,7 @@ int DetectHostCpuFeatures(void)
                 if (!strcasecmp(p, "sha2")) cpuext.sha2 = 0;
                 if (!strcasecmp(p, "uscat")) cpuext.uscat = 0;
                 if (!strcasecmp(p, "flagm")) cpuext.flagm = 0;
+                if (!strcasecmp(p, "fcma")) cpuext.fcma = 0;
                 if (!strcasecmp(p, "lrcpc")) cpuext.lrcpc = 0;
                 if (!strcasecmp(p, "lrcpc2")) cpuext.lrcpc2 = 0;
                 if (!strcasecmp(p, "flagm2")) cpuext.flagm2 = 0;
@@ -321,6 +333,7 @@ int DetectHostCpuFeatures(void)
                 if (!strcasecmp(p, "zbb")) cpuext.zbb = 0;
                 if (!strcasecmp(p, "zbc")) cpuext.zbc = 0;
                 if (!strcasecmp(p, "zbs")) cpuext.zbs = 0;
+                if (!strcasecmp(p, "zfa")) cpuext.zfa = 0;
                 if (!strcasecmp(p, "vector")) {
                     cpuext.vector = 0;
                     cpuext.xtheadvector = 0;

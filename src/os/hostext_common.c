@@ -36,6 +36,8 @@ void PrintHostCpuFeatures(void)
         printf_log_prefix(0, LOG_INFO, " RNDR");
     if(cpuext.lrcpc3)
         printf_log_prefix(0, LOG_INFO, " LRCPC3");
+    if(cpuext.fcma)
+        printf_log_prefix(0, LOG_INFO, " FCMA");
     printf_log_prefix(0, LOG_INFO, "\n");
 #elif defined(LA64)
     printf_log(LOG_INFO, "Dynarec for LoongArch with extension LSX");
@@ -59,6 +61,7 @@ void PrintHostCpuFeatures(void)
     if (cpuext.zbb) printf_log_prefix(0, LOG_INFO, "_zbb");
     if (cpuext.zbc) printf_log_prefix(0, LOG_INFO, "_zbc");
     if (cpuext.zbs) printf_log_prefix(0, LOG_INFO, "_zbs");
+    if (cpuext.zfa) printf_log_prefix(0, LOG_INFO, "_zfa");
     if (cpuext.zicbom) printf_log_prefix(0, LOG_INFO, "_zicbom");
     if (cpuext.zicbop) printf_log_prefix(0, LOG_INFO, "_zicbop");
     if (cpuext.zicond) printf_log_prefix(0, LOG_INFO, "_zicond");

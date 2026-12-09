@@ -28,7 +28,7 @@ uintptr_t dynarec64_AVX_F2_0F_vector(dynarec_rv64_t* dyn, uintptr_t addr, uintpt
     uint8_t nextop, u8;
     uint8_t gd, ed;
     int v0, v1, v2;
-    int q0, q1, q2, q3, q4, q5, q6, d0, d1;
+    int q0, q1, q2, q3, d0, d1;
     int64_t fixedaddress;
     int64_t j64;
     rex_t rex = vex.rex;
@@ -127,10 +127,33 @@ uintptr_t dynarec64_AVX_F2_0F_vector(dynarec_rv64_t* dyn, uintptr_t addr, uintpt
         case 0x5A:
             INST_NAME("VCVTSD2SS Gx, Vx, Ex");
             nextop = F8;
+            GETG;
+            if (BOX64ENV(dynarec_fastnan)) {
+                if (MODREG) {
+                    ed = (nextop & 7) + (rex.b << 3);
+                    q1 = simd_access(dyn, ninst, x1, ed, SIMD_LO64, 0);
+                    if (gd == ed) {
+                        q2 = vpu_get_scratch(dyn);
+                        VMV1R_V(q2, q1);
+                        q1 = q2;
+                    }
+                } else {
+                    SMREAD();
+                    addr = geted(dyn, addr, ninst, nextop, &ed, x2, x3, &fixedaddress, rex, NULL, 0, 0);
+                    q1 = vpu_get_scratch(dyn);
+                    rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW32, VECTOR_LMULF2, 4);
+                    VLE64_V(q1, ed, VECTOR_UNMASKED, VECTOR_NFIELD1);
+                }
+                if (gd != vex.v) simd_copy(dyn, ninst, x1, gd, vex.v, 16, 1);
+                v0 = simd_access(dyn, ninst, x1, gd, 0, 0);
+                rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW32, VECTOR_LMULF2, 4);
+                VFNCVT_F_F_W(v0, q1, VECTOR_UNMASKED);
+                simd_commit(dyn, ninst, gd, SIMD_LO32, SIMD_HI128);
+                break;
+            }
             d0 = fpu_get_scratch(dyn);
             if (MODREG) {
-                q1 = vpu_get_scratch(dyn);
-                simd_load_reg(dyn, ninst, x1, q1, (nextop & 7) + (rex.b << 3), 16, VECTOR_SEW64);
+                q1 = simd_get(dyn, ninst, x1, (nextop & 7) + (rex.b << 3), 8, VECTOR_SEW64, 0);
                 VFMV_F_S(d0, q1);
             } else {
                 SMREAD();
@@ -139,35 +162,26 @@ uintptr_t dynarec64_AVX_F2_0F_vector(dynarec_rv64_t* dyn, uintptr_t addr, uintpt
             }
             d1 = fpu_get_scratch(dyn);
             FCVTSD(d1, d0);
-            if (!BOX64ENV(dynarec_fastnan)) {
-                FEQD(x3, d0, d0);
-                FMVXD(x4, d0);
-                BNEZ_MARK(x3);
-                SRLI(x6, x4, 63);
-                SLLI(x6, x6, 31);
-                SRLI(x4, x4, 29);
-                MOV32w(x5, 0x007fffff);
-                AND(x4, x4, x5);
-                MOV32w(x5, 0x7FC00000);
-                OR(x4, x4, x5);
-                OR(x4, x4, x6);
-                FMVWX(d1, x4);
-                MARK;
-            }
-            q0 = vpu_get_scratch(dyn);
-            simd_load_reg(dyn, ninst, x1, q0, vex.v, 16, VECTOR_SEW32);
-            GETGY_empty_vector(v0);
-            if (v0 != q0)
-                VMV_V_V(v0, q0);
-            SET_AVX_VECTOR_WIDTH(x1, VECTOR_SEW32);
+            FEQD(x3, d0, d0);
+            BNEZ_MARK(x3);
+            FMVXD(x4, d0);
+            SRLI(x6, x4, 63);
+            SLLI(x6, x6, 31);
+            SRLI(x4, x4, 29);
+            MOV32w(x5, 0x007fffff);
+            AND(x4, x4, x5);
+            MOV32w(x5, 0x7FC00000);
+            OR(x4, x4, x5);
+            OR(x4, x4, x6);
+            FMVWX(d1, x4);
+            MARK;
+            v0 = simd_seed_scalar(dyn, ninst, x1, gd, vex.v, VECTOR_SEW32);
             VFMV_S_F(v0, d1);
-            simd_store_reg(dyn, ninst, x1, v0, gd, 16, VECTOR_SEW32);
             break;
         case 0x2A:
             INST_NAME("VCVTSI2SD Gx, Vx, Ed");
             nextop = F8;
-            q0 = VREG(vex.v);
-            simd_load_reg(dyn, ninst, x1, q0, vex.v, 16, VECTOR_SEW64);
+            GETG;
             if (MODREG) {
                 ed = TO_NAT((nextop & 7) + (rex.b << 3));
                 MARKREGs(ed);
@@ -185,14 +199,8 @@ uintptr_t dynarec64_AVX_F2_0F_vector(dynarec_rv64_t* dyn, uintptr_t addr, uintpt
                 FCVTDL(d0, ed, RD_DYN);
             else
                 FCVTDW(d0, ed, RD_DYN);
-            GETGY_empty_vector(v0);
-            if (v0 != q0) {
-                simd_set_width(dyn, ninst, x1, VECTOR_SEW64, 16);
-                VMV_V_V(v0, q0);
-            }
-            SET_SCALAR_FP_WIDTH(x1, VECTOR_SEW64);
+            v0 = simd_seed_scalar(dyn, ninst, x1, gd, vex.v, VECTOR_SEW64);
             VFMV_S_F(v0, d0);
-            simd_store_reg(dyn, ninst, x1, v0, gd, 16, VECTOR_SEW64);
             break;
         case 0x2C:
             INST_NAME("VCVTTSD2SI Gd, Ex");
@@ -264,45 +272,69 @@ uintptr_t dynarec64_AVX_F2_0F_vector(dynarec_rv64_t* dyn, uintptr_t addr, uintpt
                 MARK;
             }
             break;
-        case 0x70:
+        case 0x70: {
             INST_NAME("VPSHUFLW Gx, Ex, Ib");
             nextop = F8;
-            GETEY_vector(q1, 1, VECTOR_SEW16);
-            GETGY_empty_vector(v0);
-            u8 = F8;
-            q0 = vpu_get_scratch(dyn);
-            q2 = vpu_get_scratch(dyn);
-            MOV64xs(x4, (uint64_t)(u8 & 3) | ((uint64_t)((u8 >> 2) & 3) << 16) | ((uint64_t)((u8 >> 4) & 3) << 32) | ((uint64_t)((u8 >> 6) & 3) << 48), x3);
-            rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW64, VECTOR_LMUL1, 16);
-            VMV_V_X(q0, x4);
-            rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW16, VECTOR_LMUL1, 16);
-            VID_V(q2, VECTOR_UNMASKED);
-            VID_V(VMASK, VECTOR_UNMASKED);
-            VMSGT_VI(VMASK, VMASK, 3, VECTOR_UNMASKED);
-            VMERGE_VVM(q0, q0, q2);
-            if (vex.l) {
-                q3 = vpu_get_scratch(dyn);
-                VMV_V_V(q3, q0);
-                rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW16, VECTOR_LMUL1, 32);
-                VSLIDEUP_VI_SAFE(q0, q3, 8, VECTOR_UNMASKED);
-                VID_V(VMASK, VECTOR_UNMASKED);
-                VMSGT_VI(VMASK, VMASK, 7, VECTOR_UNMASKED);
-                VOR_VI(q0, q0, 8, VECTOR_MASKED);
+            if (MODREG) {
+                ed = (nextop & 7) + (rex.b << 3);
+                if (PK(0) == 0xe4) {
+                    ++addr;
+                    gd = ((nextop >> 3) & 7) + (rex.r << 3);
+                    simd_copy(dyn, ninst, x1, gd, ed, 16 << vex.l, 1);
+                    break;
+                }
+                q1 = simd_access(dyn, ninst, x1, ed, vex.l ? SIMD_YMM : SIMD_XMM, 0);
+            } else {
+                GETEY_vector(q1, 1, VECTOR_SEW16);
             }
-            simd_set_width(dyn, ninst, x1, VECTOR_SEW16, 16 << vex.l);
-            VRGATHER_VV_SAFE(v0, q1, q0, VECTOR_UNMASKED);
+            GETGY_empty_vector(v0);
+            uint8_t control = F8;
+            if (control == 0xe4) {
+                PUTGY_vector(q1, VECTOR_SEW16);
+                break;
+            }
+            uint32_t selectors = (control & 3) | (((control >> 2) & 3) << 8) | (((control >> 4) & 3) << 16) | ((control >> 6) << 24);
+            uint64_t packed = 0x0706050400000000ULL | selectors;
+            int byte_indices = vpu_get_scratch(dyn);
+            int indices = vpu_get_scratch(dyn);
+            rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW64, VECTOR_LMUL1, 8 << vex.l);
+            MOV64xs(x4, packed, x3);
+            VMV_V_X(byte_indices, x4);
+            SET_AVX_VECTOR_WIDTH(x1, VECTOR_SEW16);
+            VZEXT_VF2(indices, byte_indices, VECTOR_UNMASKED);
+            if (vex.l) {
+                VECTOR_LOAD_VMASK(0xff00, x4);
+                VOR_VI(indices, indices, 8, VECTOR_MASKED);
+            }
+            VRGATHER_VV_SAFE(v0, q1, indices, VECTOR_UNMASKED);
             PUTGY_vector(v0, VECTOR_SEW16);
             break;
+        }
         case 0x12:
             INST_NAME("VMOVDDUP Gx, Ex");
             nextop = F8;
-            GETEY_vector_w(v1, 0, VECTOR_SEW64, vex.l ? 32 : 8);
-            GETGY_empty_vector(v0);
-            v2 = vpu_get_scratch(dyn);
-            SET_AVX_VECTOR_WIDTH(x1, VECTOR_SEW64);
-            VID_V(v2, VECTOR_UNMASKED);
-            VAND_VI(v2, v2, 0x1e, VECTOR_UNMASKED);
-            VRGATHER_VV_SAFE(v0, v1, v2, VECTOR_UNMASKED);
+            if (vex.l) {
+                GETEY_vector(v1, 0, VECTOR_SEW64);
+                GETGY_empty_vector(v0);
+                v2 = vpu_get_scratch(dyn);
+                VID_V(v2, VECTOR_UNMASKED);
+                VAND_VI(v2, v2, 0x1e, VECTOR_UNMASKED);
+                VRGATHER_VV_SAFE(v0, v1, v2, VECTOR_UNMASKED);
+            } else if (MODREG) {
+                ed = (nextop & 7) + (rex.b << 3);
+                v1 = simd_access(dyn, ninst, x1, ed, SIMD_LO64, 0);
+                GETGY_empty_vector(v0);
+                SET_AVX_VECTOR_WIDTH(x1, VECTOR_SEW64);
+                if (v0 == v1) v0 = vpu_get_scratch(dyn);
+                VRGATHER_VI(v0, v1, 0, VECTOR_UNMASKED);
+            } else {
+                SMREAD();
+                addr = geted(dyn, addr, ninst, nextop, &ed, x2, x3, &fixedaddress, rex, NULL, 1, 0);
+                LD(x4, ed, fixedaddress);
+                GETGY_empty_vector(v0);
+                SET_AVX_VECTOR_WIDTH(x1, VECTOR_SEW64);
+                VMV_V_X(v0, x4);
+            }
             PUTGY_vector(v0, VECTOR_SEW64);
             break;
         case 0x51:
@@ -330,94 +362,73 @@ uintptr_t dynarec64_AVX_F2_0F_vector(dynarec_rv64_t* dyn, uintptr_t addr, uintpt
             INST_NAME("VADDSUBPS Gx, Vx, Ex");
             nextop = F8;
             GETGY_empty_VYEY_vector(v0, q0, q1, VECTOR_SEW32);
-            q2 = vpu_get_scratch(dyn);
-            VID_V(q2, VECTOR_UNMASKED);
-            VAND_VI(q2, q2, 1, VECTOR_UNMASKED);
-            VMSEQ_VX(VMASK, q2, xZR, VECTOR_UNMASKED);
+            VECTOR_LOAD_VMASK(vex.l ? 0x55 : 0x05, x4);
             VFSUB_VV(v0, q0, q1, VECTOR_MASKED);
-            VXOR_VI(VMASK, VMASK, 0x1f, VECTOR_UNMASKED);
+            VMNAND_MM(VMASK, VMASK, VMASK);
             VFADD_VV(v0, q0, q1, VECTOR_MASKED);
             PUTGY_vector(v0, VECTOR_SEW32);
             break;
         case 0x7C:
-        case 0x7D:
+        case 0x7D: {
             if (!BOX64ENV(dynarec_fastnan)) return 0;
-            if (opcode == 0x7C) {
-                INST_NAME("VHADDPS Gx, Vx, Ex");
-            } else {
-                INST_NAME("VHSUBPS Gx, Vx, Ex");
-            }
+            INST_NAME(opcode == 0x7C ? "VHADDPS Gx, Vx, Ex" : "VHSUBPS Gx, Vx, Ex");
             nextop = F8;
             GETGY_empty_VYEY_vector(v0, q0, q1, VECTOR_SEW32);
-            q2 = vpu_get_scratch(dyn);
-            q3 = vpu_get_scratch(dyn);
-            q4 = vpu_get_scratch(dyn);
-            q5 = vpu_get_scratch(dyn);
-            q6 = vpu_get_scratch(dyn);
-            VSLIDEDOWN_VI(q2, q0, 1, VECTOR_UNMASKED);
+            int grouped = vpu_get_scratch_lmul(dyn, VECTOR_LMUL2);
+            int first_terms = vpu_get_scratch(dyn);
+            int second_terms = vpu_get_scratch(dyn);
+            simd_set_width(dyn, ninst, x1, VECTOR_SEW64, 32);
+            VMV_V_V(grouped, q0);
+            VSLIDEUP_VI(grouped, q1, 2, VECTOR_UNMASKED);
+            if (vex.l) {
+                int high_group = cpuext.vlen == 32 ? grouped + 1 : vpu_get_scratch(dyn);
+                VSLIDEDOWN_VI(high_group, q0, 2, VECTOR_UNMASKED);
+                VECTOR_LOAD_VMASK(0x0c, x4);
+                VMERGE_VVM(high_group, high_group, q1);
+                if (high_group != grouped + 1) {
+                    simd_set_width(dyn, ninst, x1, VECTOR_SEW64, 64);
+                    VSLIDEUP_VI(grouped, high_group, 4, VECTOR_UNMASKED);
+                }
+            }
+            SET_AVX_VECTOR_WIDTH(x1, VECTOR_SEW32);
+            ADDI(x4, xZR, 32);
+            VNSRL_WI(first_terms, grouped, 0, VECTOR_UNMASKED);
+            VNSRL_WX(second_terms, grouped, x4, VECTOR_UNMASKED);
             if (opcode == 0x7C)
-                VFADD_VV(q2, q0, q2, VECTOR_UNMASKED);
+                VFADD_VV(v0, first_terms, second_terms, VECTOR_UNMASKED);
             else
-                VFSUB_VV(q2, q0, q2, VECTOR_UNMASKED);
-            VSLIDEDOWN_VI(q3, q1, 1, VECTOR_UNMASKED);
-            if (opcode == 0x7C)
-                VFADD_VV(q3, q1, q3, VECTOR_UNMASKED);
-            else
-                VFSUB_VV(q3, q1, q3, VECTOR_UNMASKED);
-            rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW16, VECTOR_LMUL1, 16);
-            VID_V(q4, VECTOR_UNMASKED);
-            VAND_VI(q5, q4, 1, VECTOR_UNMASKED);
-            VSLL_VI(q5, q5, 1, VECTOR_UNMASKED);
-            VAND_VI(q4, q4, 4, VECTOR_UNMASKED);
-            VOR_VV(q4, q4, q5, VECTOR_UNMASKED);
-            simd_set_width(dyn, ninst, x1, VECTOR_SEW32, 16 << vex.l);
-            VRGATHEREI16_VV(q5, q2, q4, VECTOR_UNMASKED);
-            VRGATHEREI16_VV(q6, q3, q4, VECTOR_UNMASKED);
-            VECTOR_LOAD_VMASK(vex.l ? 0xcc : 0x0c, x4);
-            VMERGE_VVM(v0, q5, q6);
+                VFSUB_VV(v0, first_terms, second_terms, VECTOR_UNMASKED);
             PUTGY_vector(v0, VECTOR_SEW32);
             break;
-        case 0xE6:
+        }
+        case 0xE6: {
             INST_NAME("VCVTPD2DQ Gx, Ex");
             nextop = F8;
             GETEY_vector(q0, 0, VECTOR_SEW64);
             GETGY_empty_vector(v0);
-            d0 = vpu_get_scratch_lmul(dyn, VECTOR_LMUL2);
-            q2 = vpu_get_scratch(dyn);
-            simd_set_width(dyn, ninst, x1, VECTOR_SEW64, 16 << vex.l);
-            VMV_V_V(d0, q0);
             if (BOX64ENV(dynarec_fastround)) {
-                simd_set_width(dyn, ninst, x1, VECTOR_SEW32, 16);
-                VXOR_VV(v0, v0, v0, VECTOR_UNMASKED);
-                rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW32, VECTOR_LMUL1, (vex.l ? 16 : 8));
-                VFNCVT_X_F_W(q2, d0, VECTOR_UNMASKED);
-                VMV_V_V(v0, q2);
+                rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW32, VECTOR_LMULF2, 8 << vex.l);
+                VFNCVT_X_F_W(v0, q0, VECTOR_UNMASKED);
             } else {
+                int rounded = vpu_get_scratch(dyn);
                 FSFLAGSI(0);
-                VFCVT_X_F_V(d0, d0, VECTOR_UNMASKED);
-                q3 = vpu_get_scratch(dyn);
-                MOV64x(x5, (int64_t)INT32_MIN);
-                VMSLT_VX(q3, d0, x5, VECTOR_UNMASKED);
-                MOV64x(x5, (int64_t)INT32_MAX);
-                VMSGT_VX(VMASK, d0, x5, VECTOR_UNMASKED);
-                VMOR_MM(q3, q3, VMASK);
-                simd_set_width(dyn, ninst, x1, VECTOR_SEW32, 16);
-                VXOR_VV(v0, v0, v0, VECTOR_UNMASKED);
-                rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW32, VECTOR_LMUL1, (vex.l ? 16 : 8));
-                VNSRL_WI(q2, d0, 0, VECTOR_UNMASKED);
-                v2 = vpu_get_scratch(dyn);
-                MOV32w(x5, 0x80000000);
-                VMV_V_X(v2, x5);
-                VMAND_MM(VMASK, q3, q3);
-                VMERGE_VVM(q2, q2, v2);
-                VMV_V_V(v0, q2);
-                VCPOP_M(x4, VMASK, VECTOR_UNMASKED);
-                BEQZ_MARK(x4);
+                VFCVT_X_F_V(rounded, q0, VECTOR_UNMASKED);
+                MOV64x(x4, (int64_t)INT32_MIN);
+                VSUB_VX(v0, rounded, x4, VECTOR_UNMASKED);
+                SRLI(x5, x4, 32);
+                VMSGTU_VX(VMASK, v0, x5, VECTOR_UNMASKED);
+                rvv_set_vl_for_width(dyn, ninst, x1, VECTOR_SEW32, VECTOR_LMULF2, 8 << vex.l);
+                VNSRL_WI(v0, rounded, 0, VECTOR_UNMASKED);
+                VMERGE_VXM(v0, v0, x4);
+                VFIRST_M(x4, VMASK, VECTOR_UNMASKED);
+                BLT_MARK(x4, xZR);
                 emit_mxcsr_raise_invalid(x5);
+                if (BOX64ENV(sse_flushto0)) CSRRSI(xZR, 1 << FR_NV, 0x001);
                 MARK;
             }
-            simd_store_reg(dyn, ninst, x1, v0, gd, 16, VECTOR_SEW32);
+            simd_commit(dyn, ninst, gd, vex.l ? SIMD_XMM : SIMD_LO64, (vex.l ? 0 : SIMD_HI64) | SIMD_HI128);
             break;
+        }
         default:
             DEFAULT_VECTOR;
     }
