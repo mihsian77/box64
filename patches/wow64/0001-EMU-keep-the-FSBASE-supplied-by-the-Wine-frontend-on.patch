@@ -1,0 +1,35 @@
+From 9be1c1877f72c1970915d28436ca9f2a8b0c0ba3 Mon Sep 17 00:00:00 2001
+From: moon279 <209595350+mihsian77@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 11:14:13 +0800
+Subject: [PATCH] EMU: keep the FSBASE supplied by the Wine frontend on Windows
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+WOW64 下面 Wine 直接把 32 位 TEB 的基址塞给我们，但 GetSegmentBaseEmu
+在 Windows 构建里仍然走 OS 查询，查不到就返回 0，FS 段基址被清零，
+之后所有走 FS 的 TLS 访问全部落到错误地址。
+
+Windows 构建下 FS 段直接沿用已经设好的 segs_offs[_FS]，不再查 OS。
+
+影响：仅 _WIN32 条件编译，Linux/bionic 走原来路径不变。回滚：revert
+本笔恢复为统一查询。
+---
+ src/emu/x64emu.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/emu/x64emu.c b/src/emu/x64emu.c
+index 1edfe49c6..f039867b1 100644
+--- a/src/emu/x64emu.c
++++ b/src/emu/x64emu.c
+@@ -1695,6 +1695,10 @@ uintptr_t GetSegmentBaseEmu(x64emu_t* emu, int seg)
+ #ifdef BOX64EC
+     if (seg == _GS)
+         return emu->win64_teb;
++#endif
++#ifdef _WIN32
++    /* The Wine frontend supplies FSBASE (the 32-bit TEB for WOW64).
++     * Do not overwrite it with the unsupported OS selector lookup. */
+     if (seg == _FS)
+         return emu->segs_offs[_FS];
+ #endif

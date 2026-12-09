@@ -1,0 +1,141 @@
+From 36667bb28e979ac030740b05cc4b5422c5d05b76 Mon Sep 17 00:00:00 2001
+From: moon279 <209595350+mihsian77@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 16:33:06 +0800
+Subject: [PATCH] WOW64: recover faulting guest state on read access violations
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+BTCpuResetToConsistentState used to restore only RAX-RDI/EFLAGS from
+the live context and fall back to Wine's CPU reserved copy for the
+rest, which is a stale syscall snapshot. For read faults the real
+faulting state is still in the JIT context, so replay the full
+16 GPRs plus RSP/RIP/EFLAGS through adjust_arch and push it into the
+WOW64 context before the entry context replaces the live one. This
+makes SEH handlers observe the registers the faulting instruction
+actually saw.
+
+Also enable adjust_arch for plain win32 targets: the ARM64_NT_CONTEXT
+plumbing existed but was compiled out with a TODO.
+
+动机: 修复读访问违例时 guest 侧 SEH 看到的寄存器来自上次系统调用快照而非故障指令现场的问题。
+影响: 仅影响 WOW64(win32)构建的 wowbox64.dll 与 dynarec_arm64_arch 的 win32 编译路径; box64 主体和非 win32 目标行为不变。
+回滚: git revert 本提交后重新编译 wowbox64.dll 即可。
+---
+ src/dynarec/arm64/dynarec_arm64_arch.c |  8 +++----
+ src/dynarec/arm64/dynarec_arm64_arch.h |  8 +++----
+ wine/wow64/wowbox64.c                  | 31 ++++++++++++++++++++++++++
+ 3 files changed, 37 insertions(+), 10 deletions(-)
+
+diff --git a/src/dynarec/arm64/dynarec_arm64_arch.c b/src/dynarec/arm64/dynarec_arm64_arch.c
+index 2ff78782e..992823d1e 100644
+--- a/src/dynarec/arm64/dynarec_arm64_arch.c
++++ b/src/dynarec/arm64/dynarec_arm64_arch.c
+@@ -278,15 +278,14 @@ void* populate_arch(dynarec_arm_t* dyn, void* p, size_t tot_sz)
+ // NZCV V
+ #define NZCV_V      28
+ 
+-#if defined(BOX64EC)
++#if defined(BOX64EC) || defined(_WIN32)
+ typedef ARM64_NT_CONTEXT arm_signal_context_t;
+ #define PSTATE(p)   ((p)->Cpsr)
+-#elif !defined(_WIN32) // TODO: Implemented this for Win32
++#else
+ typedef ucontext_t arm_signal_context_t;
+ #define PSTATE(p)   ((p)->uc_mcontext.pstate)
+ #endif
+ 
+-#if defined(BOX64EC) || !defined(_WIN32)
+ void adjust_arch(dynablock_t* db, x64emu_t* emu, arm_signal_context_t* p, uintptr_t x64pc)
+ {
+     if(!db->arch_size || !db->arch)
+@@ -356,7 +355,7 @@ void adjust_arch(dynablock_t* db, x64emu_t* emu, arm_signal_context_t* p, uintpt
+             CONDITIONAL_SET_FLAG(PSTATE(p)&(1<<NZCV_V), F_PF);
+         }
+     }
+-#ifdef BOX64EC
++#ifdef _WIN32
+     // the NEON registers are part of the context
+     struct { __uint128_t* vregs; } fpsimd_ec = { (__uint128_t*)p->V }, *fpsimd = &fpsimd_ec;
+ #else
+@@ -428,7 +427,6 @@ void adjust_arch(dynablock_t* db, x64emu_t* emu, arm_signal_context_t* p, uintpt
+     }
+     dynarec_log_prefix(0, LOG_INFO, "\n");
+ }
+-#endif
+ 
+ int arch_unaligned(dynablock_t* db, uintptr_t x64pc)
+ {
+diff --git a/src/dynarec/arm64/dynarec_arm64_arch.h b/src/dynarec/arm64/dynarec_arm64_arch.h
+index a2d7f96c5..7fce079ab 100644
+--- a/src/dynarec/arm64/dynarec_arm64_arch.h
++++ b/src/dynarec/arm64/dynarec_arm64_arch.h
+@@ -13,16 +13,14 @@
+ size_t get_size_arch(dynarec_arm_t* dyn);
+ //populate the array
+ void* populate_arch(dynarec_arm_t* dyn, void* p, size_t sz);
+-#ifdef BOX64EC
++#ifdef _WIN32
+ #include <winnt.h>
+-//adjust flags and cached SIMD/x87 state after an ARM64EC JIT fault
++//adjust flags and cached SIMD/x87 state after a JIT fault
+ void adjust_arch(dynablock_t* db, x64emu_t* emu, ARM64_NT_CONTEXT* p, uintptr_t x64pc);
+-#elif !defined(_WIN32)
++#else
+ #include <ucontext.h>
+ //adjust flags and more
+ void adjust_arch(dynablock_t* db, x64emu_t* emu, ucontext_t* p, uintptr_t x64pc);
+-#else
+-#define adjust_arch(db, emu, p, x64pc)
+ #endif
+ // get if instruction can be regenerated for unaligned access
+ int arch_unaligned(dynablock_t* db, uintptr_t x64pc);
+diff --git a/wine/wow64/wowbox64.c b/wine/wow64/wowbox64.c
+index 76fc8647e..7693245ea 100644
+--- a/wine/wow64/wowbox64.c
++++ b/wine/wow64/wowbox64.c
+@@ -13,6 +13,8 @@
+ #include "os.h"
+ #include "custommem.h"
+ #include "dynablock.h"
++#include "dynarec/arm64/arm64_mapping.h"
++#include "dynarec/arm64/dynarec_arm64_arch.h"
+ #include "env.h"
+ #include "emu/x64emu_private.h"
+ #include "emu/x87emu_private.h"
+@@ -358,6 +360,35 @@ NTSTATUS WINAPI BTCpuResetToConsistentState(EXCEPTION_POINTERS* ptrs)
+         box_to_fpu(wctx, emu);
+     }
+ 
++    /* Wine's saved state is from the last syscall, not the faulting instruction.
++     * Recover read faults before discarding the live JIT register context. */
++    if (emu && rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION &&
++        rec->NumberParameters == 2 && rec->ExceptionInformation[0] == 0) {
++        WOW64_CPURESERVED* cpu = NtCurrentTeb()->TlsSlots[WOW64_TLS_CPURESERVED];
++        uintptr_t guest_pc = getX64Address(db, ctx->Pc);
++        if (cpu && guest_pc) {
++            WOW64_CONTEXT* guest = (WOW64_CONTEXT*)(cpu + 1);
++            for (unsigned i = 0; i < 16; ++i)
++                emu->regs[i].q[0] = ctx->X[xRAX + i];
++            R_RIP = guest_pc;
++            emu->eflags.x64 = ctx->X[xFlags];
++            adjust_arch(db, emu, ctx, guest_pc);
++            if (emu->df) UpdateFlags(emu);
++            guest->Eax = R_EAX;
++            guest->Ebx = R_EBX;
++            guest->Ecx = R_ECX;
++            guest->Edx = R_EDX;
++            guest->Esi = R_ESI;
++            guest->Edi = R_EDI;
++            guest->Ebp = R_EBP;
++            guest->Esp = R_ESP;
++            guest->Eip = R_RIP;
++            guest->EFlags = emu->eflags.x64;
++            box_to_fpu(guest, emu);
++            rec->ExceptionAddress = (void*)guest_pc;
++        }
++    }
++
+     /* Replace the host context with one captured before JIT entry so host code can unwind */
+     memcpy(ctx, NtCurrentTeb()->TlsSlots[WOW64_TLS_ENTRY_CONTEXT], sizeof(*ctx));
+     return STATUS_SUCCESS;
