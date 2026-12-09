@@ -1,0 +1,48 @@
+name: upstream-watch
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 比对上游 main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          BASE=$(python3 -c "import json;print(json.load(open('ci/upstream-baseline.json'))['sha'])")
+          UP=$(curl -fsSL https://api.github.com/repos/ptitSeb/box64/commits/main \
+            | python3 -c "import sys,json;print(json.load(sys.stdin)['sha'])")
+          echo "baseline=$BASE"
+          echo "upstream=$UP"
+
+          if [ "${UP:0:7}" = "${BASE:0:7}" ]; then
+            echo "上游未前进"
+            exit 0
+          fi
+
+          SHORT=${UP:0:7}
+          COUNT=$(gh issue list --state open --search "upstream ${SHORT} in:title" \
+            --json number --jq 'length')
+          if [ "$COUNT" -gt 0 ]; then
+            echo "已有对应 issue，跳过"
+            exit 0
+          fi
+
+          gh issue create \
+            --title "upstream: box64 前进到 ${SHORT}" \
+            --body "上游 main 从 \`${BASE:0:12}\` 前进到 \`${UP:0:12}\`。
+
+          合入前注意：2026-12-07 那批 arm64 dynarec 重构删掉了 \`sse_setround\`，本树 CVTSI2SD 补丁依赖它的五参定义，需要手工恢复后再合。
+
+          对比：https://github.com/ptitSeb/box64/compare/${BASE:0:12}...${UP:0:12}"
