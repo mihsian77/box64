@@ -3,7 +3,7 @@ name: release
 on:
   push:
     tags:
-      - 'box64-bionic-*'
+      - 'v*-wl*'
       - 'wowbox64-*'
 
 permissions:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   bionic:
-    if: startsWith(github.ref_name, 'box64-bionic-')
+    if: startsWith(github.ref_name, 'v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,17 +43,30 @@ jobs:
 
       - name: Package
         run: |
-          mkdir -p dist
-          cp build/box64 dist/
-          tar -C dist -cJf "dist/${GITHUB_REF_NAME}.tar.xz" box64
+          set -euo pipefail
+          VER="${GITHUB_REF_NAME#v}"
+          ASSET="box64-${VER}.tzst"
+          mkdir -p stage/usr/local/bin dist
+          cp build/box64 stage/usr/local/bin/box64
+          tar -C stage -cf - . | zstd -19 -T0 -o "dist/${ASSET}"
+          tar --zstd -tf "dist/${ASSET}" | grep -qx './usr/local/bin/box64' \
+            || { echo "bad layout"; tar --zstd -tf "dist/${ASSET}"; exit 1; }
+          echo "ASSET=${ASSET}" >> "$GITHUB_ENV"
+          echo "VER=${VER}" >> "$GITHUB_ENV"
 
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "dist/${GITHUB_REF_NAME}.tar.xz" \
-            --title "$GITHUB_REF_NAME" \
-            --notes "Android bionic 构建。ARM_DYNAREC + BAD_SIGNAL，单文件 box64 二进制。"
+          gh release create "$GITHUB_REF_NAME" "dist/${ASSET}" \
+            --title "box64 ${VER} (Android arm64)" \
+            --notes "## What's Changed
+          - Android bionic 构建，ARM_DYNAREC + BAD_SIGNAL
+          - 基于上游 v0.4.5-2，合入其后的上游提交
+          - 包内路径 usr/local/bin/box64，可直接放进 Winlator 组件目录
+
+          ## Known limitations
+          - 未在真机运行验证"
 
   wow64:
     if: startsWith(github.ref_name, 'wowbox64-')
@@ -93,15 +106,28 @@ jobs:
 
       - name: Package
         run: |
+          set -euo pipefail
           DLL="build/wowbox64-prefix/src/wowbox64-build/wowbox64.dll"
-          mkdir -p dist
-          cp "$DLL" dist/
-          tar -C dist -cJf "dist/${GITHUB_REF_NAME}.tar.xz" wowbox64.dll
+          VER="${GITHUB_REF_NAME#wowbox64-v}"
+          ASSET="wowbox64-${VER}.tzst"
+          mkdir -p stage dist
+          cp "$DLL" stage/wowbox64.dll
+          tar -C stage -cf - wowbox64.dll | zstd -19 -T0 -o "dist/${ASSET}"
+          tar --zstd -tf "dist/${ASSET}" | grep -qx 'wowbox64.dll' \
+            || { echo "bad layout"; tar --zstd -tf "dist/${ASSET}"; exit 1; }
+          echo "ASSET=${ASSET}" >> "$GITHUB_ENV"
+          echo "VER=${VER}" >> "$GITHUB_ENV"
 
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "dist/${GITHUB_REF_NAME}.tar.xz" \
-            --title "$GITHUB_REF_NAME" \
-            --notes "WOW64 支产物。wowbox64.dll，PE32+ Aarch64，llvm-mingw 交叉编译。"
+          gh release create "$GITHUB_REF_NAME" "dist/${ASSET}" \
+            --title "wowbox64 ${VER} (WOW64 DLL)" \
+            --notes "## What's Changed
+          - WOW64 支产物，PE32+ Aarch64，llvm-mingw 交叉编译
+          - 16 寄存器全宽恢复、FSBASE 保留、前缀边界检查
+          - 包内只有 wowbox64.dll，直接放根目录
+
+          ## Known limitations
+          - 未在真机运行验证"
