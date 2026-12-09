@@ -1,0 +1,70 @@
+From 0d52b436e93e46ab5f353883448786720c905d5e Mon Sep 17 00:00:00 2001
+From: moon279 <209595350+mihsian77@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 17:28:20 +0800
+Subject: [PATCH] ARM64_DYNAREC: skip the rounding-mode switch for 32-bit
+ CVTSI2SD
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+int32 to double is exact for every rounding mode, so the FPCR
+save/inject/restore dance around SCVTFDw buys nothing. Keep it for
+the 64-bit form where a rounding-mode switch can change the result.
+
+Based on tedin7/box64 commit cc54f0e5. 未验证-需真机: 静态等价性核对+
+编译验证, 运行正确性需真机回归。
+
+动机: 32 位源的整数转双精度恒精确, 免掉一次 FPCR 读改写往返。
+影响: 仅 CVTSI2SD 的 32 位源路径少发指令, 64 位源与 CVTSI2SS 不变。
+回滚: revert 本提交即可。
+---
+ src/dynarec/arm64/dynarec_arm64_avx_f2_0f.c | 5 +++--
+ src/dynarec/arm64/dynarec_arm64_f20f.c      | 5 +++--
+ 2 files changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/src/dynarec/arm64/dynarec_arm64_avx_f2_0f.c b/src/dynarec/arm64/dynarec_arm64_avx_f2_0f.c
+index 8757f7836..69347a0da 100644
+--- a/src/dynarec/arm64/dynarec_arm64_avx_f2_0f.c
++++ b/src/dynarec/arm64/dynarec_arm64_avx_f2_0f.c
+@@ -124,7 +124,8 @@ uintptr_t dynarec64_AVX_F2_0F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip,
+             GETGX_empty_VX(v0, v1);
+             GETED(0);
+             d1 = fpu_get_scratch(dyn, ninst);
+-            if(BOX64ENV(dynarec_fastround)<2) {
++            // int32 -> double is always exact: only the 64-bit form can round.
++            if(rex.w && BOX64ENV(dynarec_fastround)<2) {
+                 u8 = sse_setround(dyn, ninst, x3, x4, x5);
+             }
+             if(rex.w) {
+@@ -132,7 +133,7 @@ uintptr_t dynarec64_AVX_F2_0F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip,
+             } else {
+                 SCVTFDw(d1, ed);
+             }
+-            if(BOX64ENV(dynarec_fastround)<2) {
++            if(rex.w && BOX64ENV(dynarec_fastround)<2) {
+                 x87_restoreround(dyn, ninst, u8);
+             }
+             if(v0!=v1) VMOVQ(v0, v1);
+diff --git a/src/dynarec/arm64/dynarec_arm64_f20f.c b/src/dynarec/arm64/dynarec_arm64_f20f.c
+index 240c1706d..d5c5b6b78 100644
+--- a/src/dynarec/arm64/dynarec_arm64_f20f.c
++++ b/src/dynarec/arm64/dynarec_arm64_f20f.c
+@@ -102,7 +102,8 @@ uintptr_t dynarec64_F20F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int n
+             GETGX(v0, 1);
+             GETED(0);
+             d1 = fpu_get_scratch(dyn, ninst);
+-            if(BOX64ENV(dynarec_fastround)<2) {
++            // int32 -> double is always exact: only the 64-bit form can round.
++            if(rex.w && BOX64ENV(dynarec_fastround)<2) {
+                 u8 = sse_setround(dyn, ninst, x3, x4, x5);
+             }
+             if(rex.w) {
+@@ -110,7 +111,7 @@ uintptr_t dynarec64_F20F(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int n
+             } else {
+                 SCVTFDw(d1, ed);
+             }
+-            if(BOX64ENV(dynarec_fastround)<2) {
++            if(rex.w && BOX64ENV(dynarec_fastround)<2) {
+                 x87_restoreround(dyn, ninst, u8);
+             }
+             VMOVeD(v0, 0, d1, 0);

@@ -1,0 +1,307 @@
+From fb1fa34c1ef1223eb42f205899f7c31c2a809cc3 Mon Sep 17 00:00:00 2001
+From: moon279 <209595350+mihsian77@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 16:51:20 +0800
+Subject: [PATCH] WRAPPER: add libandroid with the android_res_* resolver API
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Chromium-based browser views embedded in games query DNS through the
+android_res_nquery/nsend/nresult helpers exported by libandroid.so.
+Without a wrapper the guest resolves those straight against the host
+ABI and the int/pointer widths don't line up on x86-on-arm64.
+
+动机: guest 侧直接调 libandroid.so 的 android_res_* 私有解析 API 会踩 ABI 宽度问题。
+影响: 仅 Android 构建新增一个 wrapper, 其他平台构建列表不含该文件。
+回滚: revert 本提交即可。
+---
+ CMakeLists.txt                               |  1 +
+ src/emu/x64printer.c                         |  4 ++++
+ src/library_list.h                           |  1 +
+ src/wrapped/generated/functions_list.txt     |  3 +++
+ src/wrapped/generated/wrappedandroiddefs.h   |  9 +++++++++
+ src/wrapped/generated/wrappedandroidtypes.h  | 18 +++++++++++++++++
+ src/wrapped/generated/wrappedandroidundefs.h |  9 +++++++++
+ src/wrapped/generated/wrapper.c              | 10 ++++++++++
+ src/wrapped/generated/wrapper.h              |  2 ++
+ src/wrapped/wrappedandroid.c                 | 21 ++++++++++++++++++++
+ src/wrapped/wrappedandroid_private.h         |  7 +++++++
+ 11 files changed, 85 insertions(+)
+ create mode 100644 src/wrapped/generated/wrappedandroiddefs.h
+ create mode 100644 src/wrapped/generated/wrappedandroidtypes.h
+ create mode 100644 src/wrapped/generated/wrappedandroidundefs.h
+ create mode 100644 src/wrapped/wrappedandroid.c
+ create mode 100644 src/wrapped/wrappedandroid_private.h
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 6ba22b4a5..981db688f 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -891,6 +891,7 @@ if(ANDROID)
+         "${BOX64_ROOT}/src/wrapped/wrappedandroidshmem.c"
+         "${BOX64_ROOT}/src/wrapped/wrappedandroidsysvshm.c"
+         "${BOX64_ROOT}/src/wrapped/wrappedandroidspawn.c"
++        "${BOX64_ROOT}/src/wrapped/wrappedandroid.c"
+     )
+ endif()
+ if(TERMUX)
+diff --git a/src/emu/x64printer.c b/src/emu/x64printer.c
+index e65ec4ea2..a4da5ad2a 100644
+--- a/src/emu/x64printer.c
++++ b/src/emu/x64printer.c
+@@ -2220,6 +2220,8 @@ void x64Print(x64emu_t* emu, char* buff, size_t buffsz, const char* func, int ti
+         snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIi64 ", %" PRIi64 ", %" PRIp ", %" PRIp ")", tid, *(void**)(R_RSP), func, (intptr_t)R_RDI, (intptr_t)R_RSI, (void*)R_RDX, (void*)R_RCX);
+     } else if (w == iFlpup) {
+         snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIi64 ", %" PRIp ", %" PRIu32 ", %" PRIp ")", tid, *(void**)(R_RSP), func, (intptr_t)R_RDI, (void*)R_RSI, (uint32_t)R_RDX, (void*)R_RCX);
++    } else if (w == iFLpLi) {
++        snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIu64 ", %" PRIp ", %" PRIu64 ", %" PRIi32 ")", tid, *(void**)(R_RSP), func, (uintptr_t)R_RDI, (void*)R_RSI, (uintptr_t)R_RDX, (int32_t)R_RCX);
+     } else if (w == iFLpLp) {
+         snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIu64 ", %" PRIp ", %" PRIu64 ", %" PRIp ")", tid, *(void**)(R_RSP), func, (uintptr_t)R_RDI, (void*)R_RSI, (uintptr_t)R_RDX, (void*)R_RCX);
+     } else if (w == iFLppp) {
+@@ -3600,6 +3602,8 @@ void x64Print(x64emu_t* emu, char* buff, size_t buffsz, const char* func, int ti
+         snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIu32 ", %" PRIp ", %" PRIp ", %" PRIu64 ", %" PRIp ")", tid, *(void**)(R_RSP), func, (uint32_t)R_RDI, (void*)R_RSI, (void*)R_RDX, (uintptr_t)R_RCX, (void*)R_R8);
+     } else if (w == iFupppp) {
+         snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIu32 ", %" PRIp ", %" PRIp ", %" PRIp ", %" PRIp ")", tid, *(void**)(R_RSP), func, (uint32_t)R_RDI, (void*)R_RSI, (void*)R_RDX, (void*)R_RCX, (void*)R_R8);
++    } else if (w == iFLpiii) {
++        snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIu64 ", %" PRIp ", %" PRIi32 ", %" PRIi32 ", %" PRIi32 ")", tid, *(void**)(R_RSP), func, (uintptr_t)R_RDI, (void*)R_RSI, (int32_t)R_RDX, (int32_t)R_RCX, (int32_t)R_R8);
+     } else if (w == iFLppip) {
+         snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIu64 ", %" PRIp ", %" PRIp ", %" PRIi32 ", %" PRIp ")", tid, *(void**)(R_RSP), func, (uintptr_t)R_RDI, (void*)R_RSI, (void*)R_RDX, (int32_t)R_RCX, (void*)R_R8);
+     } else if (w == iFLpppp) {
+diff --git a/src/library_list.h b/src/library_list.h
+index 017928da1..5fb481a12 100644
+--- a/src/library_list.h
++++ b/src/library_list.h
+@@ -440,6 +440,7 @@ GO("libaaudio.so", libaaudio)
+ GO("libandroid-shmem.so", androidshmem)
+ GO("libandroid-sysvshm.so", androidsysvshm)
+ GO("libandroid-spawn.so", androidspawn)
++GO("libandroid.so", android)
+ #endif
+ 
+ GO("libc.so.6", libc)
+diff --git a/src/wrapped/generated/functions_list.txt b/src/wrapped/generated/functions_list.txt
+index 009f12bd8..4eb23d907 100644
+--- a/src/wrapped/generated/functions_list.txt
++++ b/src/wrapped/generated/functions_list.txt
+@@ -1245,6 +1245,7 @@
+ #() iFuppp
+ #() iFllpp
+ #() iFlpup
++#() iFLpLi
+ #() iFLpLp
+ #() iFLppp
+ #() iFpcLp
+@@ -1990,6 +1991,7 @@
+ #() iFuppip
+ #() iFuppLp
+ #() iFupppp
++#() iFLpiii
+ #() iFLppip
+ #() iFLpppp
+ #() iFpciUU
+@@ -4272,6 +4274,7 @@
+ #() iFEpuvvppp -> iFEpuppp
+ wrappedalure:
+ wrappedalut:
++wrappedandroid:
+ wrappedandroidshmem:
+ wrappedandroidspawn:
+ wrappedandroidsysvshm:
+diff --git a/src/wrapped/generated/wrappedandroiddefs.h b/src/wrapped/generated/wrappedandroiddefs.h
+new file mode 100644
+index 000000000..18f65407c
+--- /dev/null
++++ b/src/wrapped/generated/wrappedandroiddefs.h
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: MIT
++/*******************************************************************
++ * File automatically generated by rebuild_wrappers.py (v2.5.0.24) *
++ *******************************************************************/
++#ifndef __wrappedandroidDEFS_H_
++#define __wrappedandroidDEFS_H_
++
++
++#endif // __wrappedandroidDEFS_H_
+diff --git a/src/wrapped/generated/wrappedandroidtypes.h b/src/wrapped/generated/wrappedandroidtypes.h
+new file mode 100644
+index 000000000..2e1e9f149
+--- /dev/null
++++ b/src/wrapped/generated/wrappedandroidtypes.h
+@@ -0,0 +1,18 @@
++// SPDX-License-Identifier: MIT
++/*******************************************************************
++ * File automatically generated by rebuild_wrappers.py (v2.5.0.24) *
++ *******************************************************************/
++#ifndef __wrappedandroidTYPES_H_
++#define __wrappedandroidTYPES_H_
++
++#ifndef LIBNAME
++#error You should only #include this file inside a wrapped*.c file
++#endif
++#ifndef ADDED_FUNCTIONS
++#define ADDED_FUNCTIONS() 
++#endif
++
++
++#define SUPER() ADDED_FUNCTIONS()
++
++#endif // __wrappedandroidTYPES_H_
+diff --git a/src/wrapped/generated/wrappedandroidundefs.h b/src/wrapped/generated/wrappedandroidundefs.h
+new file mode 100644
+index 000000000..a0f1f5b18
+--- /dev/null
++++ b/src/wrapped/generated/wrappedandroidundefs.h
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: MIT
++/*******************************************************************
++ * File automatically generated by rebuild_wrappers.py (v2.5.0.24) *
++ *******************************************************************/
++#ifndef __wrappedandroidUNDEFS_H_
++#define __wrappedandroidUNDEFS_H_
++
++
++#endif // __wrappedandroidUNDEFS_H_
+diff --git a/src/wrapped/generated/wrapper.c b/src/wrapped/generated/wrapper.c
+index e198b240e..7e915d6b3 100644
+--- a/src/wrapped/generated/wrapper.c
++++ b/src/wrapped/generated/wrapper.c
+@@ -1277,6 +1277,7 @@ typedef int32_t (*iFuppu_t)(uint32_t, void*, void*, uint32_t);
+ typedef int32_t (*iFuppp_t)(uint32_t, void*, void*, void*);
+ typedef int32_t (*iFllpp_t)(intptr_t, intptr_t, void*, void*);
+ typedef int32_t (*iFlpup_t)(intptr_t, void*, uint32_t, void*);
++typedef int32_t (*iFLpLi_t)(uintptr_t, void*, uintptr_t, int32_t);
+ typedef int32_t (*iFLpLp_t)(uintptr_t, void*, uintptr_t, void*);
+ typedef int32_t (*iFLppp_t)(uintptr_t, void*, void*, void*);
+ typedef int32_t (*iFpcLp_t)(void*, int8_t, uintptr_t, void*);
+@@ -2020,6 +2021,7 @@ typedef int32_t (*iFupupp_t)(uint32_t, void*, uint32_t, void*, void*);
+ typedef int32_t (*iFuppip_t)(uint32_t, void*, void*, int32_t, void*);
+ typedef int32_t (*iFuppLp_t)(uint32_t, void*, void*, uintptr_t, void*);
+ typedef int32_t (*iFupppp_t)(uint32_t, void*, void*, void*, void*);
++typedef int32_t (*iFLpiii_t)(uintptr_t, void*, int32_t, int32_t, int32_t);
+ typedef int32_t (*iFLppip_t)(uintptr_t, void*, void*, int32_t, void*);
+ typedef int32_t (*iFLpppp_t)(uintptr_t, void*, void*, void*, void*);
+ typedef int32_t (*iFpciUU_t)(void*, int8_t, int32_t, uint64_t, uint64_t);
+@@ -5583,6 +5585,7 @@ void iFuppu(x64emu_t *emu, uintptr_t fcn) { iFuppu_t fn = (iFuppu_t)fcn; R_RAX=(
+ void iFuppp(x64emu_t *emu, uintptr_t fcn) { iFuppp_t fn = (iFuppp_t)fcn; R_RAX=(int)fn((uint32_t)R_RDI, (void*)R_RSI, (void*)R_RDX, (void*)R_RCX); }
+ void iFllpp(x64emu_t *emu, uintptr_t fcn) { iFllpp_t fn = (iFllpp_t)fcn; R_RAX=(int)fn((intptr_t)R_RDI, (intptr_t)R_RSI, (void*)R_RDX, (void*)R_RCX); }
+ void iFlpup(x64emu_t *emu, uintptr_t fcn) { iFlpup_t fn = (iFlpup_t)fcn; R_RAX=(int)fn((intptr_t)R_RDI, (void*)R_RSI, (uint32_t)R_RDX, (void*)R_RCX); }
++void iFLpLi(x64emu_t *emu, uintptr_t fcn) { iFLpLi_t fn = (iFLpLi_t)fcn; R_RAX=(int)fn((uintptr_t)R_RDI, (void*)R_RSI, (uintptr_t)R_RDX, (int32_t)R_RCX); }
+ void iFLpLp(x64emu_t *emu, uintptr_t fcn) { iFLpLp_t fn = (iFLpLp_t)fcn; R_RAX=(int)fn((uintptr_t)R_RDI, (void*)R_RSI, (uintptr_t)R_RDX, (void*)R_RCX); }
+ void iFLppp(x64emu_t *emu, uintptr_t fcn) { iFLppp_t fn = (iFLppp_t)fcn; R_RAX=(int)fn((uintptr_t)R_RDI, (void*)R_RSI, (void*)R_RDX, (void*)R_RCX); }
+ void iFpcLp(x64emu_t *emu, uintptr_t fcn) { iFpcLp_t fn = (iFpcLp_t)fcn; R_RAX=(int)fn((void*)R_RDI, (int8_t)R_RSI, (uintptr_t)R_RDX, (void*)R_RCX); }
+@@ -6326,6 +6329,7 @@ void iFupupp(x64emu_t *emu, uintptr_t fcn) { iFupupp_t fn = (iFupupp_t)fcn; R_RA
+ void iFuppip(x64emu_t *emu, uintptr_t fcn) { iFuppip_t fn = (iFuppip_t)fcn; R_RAX=(int)fn((uint32_t)R_RDI, (void*)R_RSI, (void*)R_RDX, (int32_t)R_RCX, (void*)R_R8); }
+ void iFuppLp(x64emu_t *emu, uintptr_t fcn) { iFuppLp_t fn = (iFuppLp_t)fcn; R_RAX=(int)fn((uint32_t)R_RDI, (void*)R_RSI, (void*)R_RDX, (uintptr_t)R_RCX, (void*)R_R8); }
+ void iFupppp(x64emu_t *emu, uintptr_t fcn) { iFupppp_t fn = (iFupppp_t)fcn; R_RAX=(int)fn((uint32_t)R_RDI, (void*)R_RSI, (void*)R_RDX, (void*)R_RCX, (void*)R_R8); }
++void iFLpiii(x64emu_t *emu, uintptr_t fcn) { iFLpiii_t fn = (iFLpiii_t)fcn; R_RAX=(int)fn((uintptr_t)R_RDI, (void*)R_RSI, (int32_t)R_RDX, (int32_t)R_RCX, (int32_t)R_R8); }
+ void iFLppip(x64emu_t *emu, uintptr_t fcn) { iFLppip_t fn = (iFLppip_t)fcn; R_RAX=(int)fn((uintptr_t)R_RDI, (void*)R_RSI, (void*)R_RDX, (int32_t)R_RCX, (void*)R_R8); }
+ void iFLpppp(x64emu_t *emu, uintptr_t fcn) { iFLpppp_t fn = (iFLpppp_t)fcn; R_RAX=(int)fn((uintptr_t)R_RDI, (void*)R_RSI, (void*)R_RDX, (void*)R_RCX, (void*)R_R8); }
+ void iFpciUU(x64emu_t *emu, uintptr_t fcn) { iFpciUU_t fn = (iFpciUU_t)fcn; R_RAX=(int)fn((void*)R_RDI, (int8_t)R_RSI, (int32_t)R_RDX, (uint64_t)R_RCX, (uint64_t)R_R8); }
+@@ -9663,6 +9667,7 @@ int isSimpleWrapper(wrapper_t fun) {
+ 	if (fun == &iFuppp) return 1;
+ 	if (fun == &iFllpp) return 1;
+ 	if (fun == &iFlpup) return 1;
++	if (fun == &iFLpLi) return 1;
+ 	if (fun == &iFLpLp) return 1;
+ 	if (fun == &iFLppp) return 1;
+ 	if (fun == &iFpcLp) return 1;
+@@ -10268,6 +10273,7 @@ int isSimpleWrapper(wrapper_t fun) {
+ 	if (fun == &iFuppip) return 1;
+ 	if (fun == &iFuppLp) return 1;
+ 	if (fun == &iFupppp) return 1;
++	if (fun == &iFLpiii) return 1;
+ 	if (fun == &iFLppip) return 1;
+ 	if (fun == &iFLpppp) return 1;
+ 	if (fun == &iFpciUU) return 1;
+@@ -12106,6 +12112,7 @@ int isSimpleWrapper(wrapper_t fun) {
+ 	if (fun == &iFuppp) return 17;
+ 	if (fun == &iFllpp) return 1;
+ 	if (fun == &iFlpup) return 65;
++	if (fun == &iFLpLi) return 129;
+ 	if (fun == &iFLpLp) return 1;
+ 	if (fun == &iFLppp) return 1;
+ 	if (fun == &iFpcLp) return 33;
+@@ -12711,6 +12718,7 @@ int isSimpleWrapper(wrapper_t fun) {
+ 	if (fun == &iFuppip) return 145;
+ 	if (fun == &iFuppLp) return 17;
+ 	if (fun == &iFupppp) return 17;
++	if (fun == &iFLpiii) return 449;
+ 	if (fun == &iFLppip) return 129;
+ 	if (fun == &iFLpppp) return 1;
+ 	if (fun == &iFpciUU) return 97;
+@@ -14549,6 +14557,7 @@ int isSimpleWrapper(wrapper_t fun) {
+ 	if (fun == &iFuppp) return 17;
+ 	if (fun == &iFllpp) return 1;
+ 	if (fun == &iFlpup) return 65;
++	if (fun == &iFLpLi) return 129;
+ 	if (fun == &iFLpLp) return 1;
+ 	if (fun == &iFLppp) return 1;
+ 	if (fun == &iFpcLp) return 33;
+@@ -15154,6 +15163,7 @@ int isSimpleWrapper(wrapper_t fun) {
+ 	if (fun == &iFuppip) return 145;
+ 	if (fun == &iFuppLp) return 17;
+ 	if (fun == &iFupppp) return 17;
++	if (fun == &iFLpiii) return 449;
+ 	if (fun == &iFLppip) return 129;
+ 	if (fun == &iFLpppp) return 1;
+ 	if (fun == &iFpciUU) return 97;
+diff --git a/src/wrapped/generated/wrapper.h b/src/wrapped/generated/wrapper.h
+index 3a9d6fa06..4a1370abb 100644
+--- a/src/wrapped/generated/wrapper.h
++++ b/src/wrapped/generated/wrapper.h
+@@ -1283,6 +1283,7 @@ void iFuppu(x64emu_t *emu, uintptr_t fnc);
+ void iFuppp(x64emu_t *emu, uintptr_t fnc);
+ void iFllpp(x64emu_t *emu, uintptr_t fnc);
+ void iFlpup(x64emu_t *emu, uintptr_t fnc);
++void iFLpLi(x64emu_t *emu, uintptr_t fnc);
+ void iFLpLp(x64emu_t *emu, uintptr_t fnc);
+ void iFLppp(x64emu_t *emu, uintptr_t fnc);
+ void iFpcLp(x64emu_t *emu, uintptr_t fnc);
+@@ -2028,6 +2029,7 @@ void iFupupp(x64emu_t *emu, uintptr_t fnc);
+ void iFuppip(x64emu_t *emu, uintptr_t fnc);
+ void iFuppLp(x64emu_t *emu, uintptr_t fnc);
+ void iFupppp(x64emu_t *emu, uintptr_t fnc);
++void iFLpiii(x64emu_t *emu, uintptr_t fnc);
+ void iFLppip(x64emu_t *emu, uintptr_t fnc);
+ void iFLpppp(x64emu_t *emu, uintptr_t fnc);
+ void iFpciUU(x64emu_t *emu, uintptr_t fnc);
+diff --git a/src/wrapped/wrappedandroid.c b/src/wrapped/wrappedandroid.c
+new file mode 100644
+index 000000000..721a2fd83
+--- /dev/null
++++ b/src/wrapped/wrappedandroid.c
+@@ -0,0 +1,21 @@
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE   /* See feature_test_macros(7) */
++#endif
++#include <dlfcn.h>
++
++#include "wrappedlibs.h"
++
++#include "debug.h"
++#include "wrapper.h"
++#include "bridge.h"
++#include "librarian/library_private.h"
++#include "x64emu.h"
++
++const char* androidName = "libandroid.so";
++
++#define LIBNAME android
++
++#include "wrappedlib_init.h"
+diff --git a/src/wrapped/wrappedandroid_private.h b/src/wrapped/wrappedandroid_private.h
+new file mode 100644
+index 000000000..d1d86c98b
+--- /dev/null
++++ b/src/wrapped/wrappedandroid_private.h
+@@ -0,0 +1,7 @@
++#if !(defined(GO) && defined(GOM) && defined(GO2) && defined(DATA))
++#error Meh...
++#endif
++
++GO(android_res_nsend, iFLpLi)
++GO(android_res_nquery, iFLpiii)
++GO(android_res_nresult, iFippL)

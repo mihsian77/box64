@@ -1,0 +1,174 @@
+From b1f19c45e05bd9432054ac325a50841137cb543e Mon Sep 17 00:00:00 2001
+From: moon279 <209595350+mihsian77@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 10:54:17 +0800
+Subject: [PATCH] WRAPPER: add unversioned fallbacks for cairo/pixman/harfbuzz
+ and friends
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+bionic 里这些库多数不带版本号（libcairo.so、libpixman-1.so 这种），
+wrapper 表里只有 libcairo.so.2 一类带版本号的映射，遇到无版本号的
+直接匹配不上。补 ALTNAME 走同一套符号表，不重复维护。
+
+覆盖 cairo、cairo-gobject、pixman-1、harfbuzz、harfbuzz-subset、
+gthread-2.0、brotlidec，以及 GPOS 依赖的 libdrm、libpulse-mainloop-glib。
+
+影响：仅新增别名映射，带版本号的原有条目不动。回滚：revert 本笔。
+---
+ src/library_list.h                  | 8 ++++++++
+ src/wrapped/wrappedbrotlidec.c      | 1 +
+ src/wrapped/wrappedcairo.c          | 1 +
+ src/wrapped/wrappedcairogobject.c   | 1 +
+ src/wrapped/wrappedgthread2.c       | 1 +
+ src/wrapped/wrappedharfbuzzsubset.c | 1 +
+ src/wrapped/wrappedlibharfbuzz.c    | 1 +
+ src/wrapped/wrappedpixman1.c        | 1 +
+ 8 files changed, 15 insertions(+)
+
+diff --git a/src/library_list.h b/src/library_list.h
+index 37dbe84b0..684215150 100644
+--- a/src/library_list.h
++++ b/src/library_list.h
+@@ -118,6 +118,7 @@ GO("libdbus-1.so.3", dbus)
+ GO("libdecor-0.so.0", decor0)
+ //GO("libiconv.so.2", iconv)
+ GO("libdrm.so.2", libdrm)
++GO("libdrm.so", libdrm)
+ GO("libdrm_amdgpu.so.1", libdrmamdgpu)
+ GO("libexpat.so.1", expat)
+ GO("libexpat.so", expat)
+@@ -133,6 +134,7 @@ GO("libresolv.so.2", libresolv)
+ GO("libresolv.so", libresolv)
+ GO("libpulse-simple.so.0", pulsesimple)
+ GO("libpulse-mainloop-glib.so.0", pulsemainloopglib)
++GO("libpulse-mainloop-glib.so", pulsemainloopglib)
+ GO("libpulse.so.0", pulse)
+ GO("libsndfile.so.1", libsndfile)
+ GO("libgtk-x11-2.0.so.0", gtkx112)
+@@ -152,6 +154,7 @@ GO("libgobject-2.so", gobject2)
+ GO("libgobject-2.0", gobject2)
+ GO("libglib-2.0.so.0", glib2)
+ GO("libgthread-2.0.so.0", gthread2)
++GO("libgthread-2.0.so", gthread2)
+ //GO("libgstreamer-0.10.so.0", gstreamer010)
+ //GO("libgstinterfaces-0.10.so.0", gstinterfaces010)
+ //GO("libdbusmenu-gtk.so.4", dbusmenugtk)
+@@ -171,6 +174,7 @@ GO("libpangocairo-1.0.so.0", pangocairo)
+ GO("libcairo.so.2", cairo)
+ GO("libcairo.so", cairo)
+ GO("libcairo-gobject.so.2", cairogobject)
++GO("libcairo-gobject.so", cairogobject)
+ GO("libpango-1.0.so.0", pango)
+ GO("libpango-1.0.so", pango)
+ //GO("libnm.so.0", libnm)
+@@ -180,7 +184,9 @@ GO("libibus-1.0.so.5", libibus)
+ GO("libfontconfig.so.1", fontconfig)
+ GO("libfontconfig.so", fontconfig)
+ GO("libharfbuzz.so.0", libharfbuzz)
++GO("libharfbuzz.so", libharfbuzz)
+ GO("libharfbuzz-subset.so.0", harfbuzzsubset)
++GO("libharfbuzz-subset.so", harfbuzzsubset)
+ GO("libbz2.so.1", bz2)
+ GO("liblzma.so.5", lzma)
+ GO("libSM.so.6", libsm)
+@@ -264,6 +270,7 @@ GO("libwayland-egl.so", waylandegl)
+ GO("libwayland-client.so.0", waylandclient)
+ GO("libwayland-client.so", waylandclient)
+ GO("libwayland-cursor.so.0", waylandcursor)
++GO("libwayland-cursor.so", waylandcursor)
+ GO("libva.so.2", libva)
+ GO("libva-drm.so.2", libvadrm)
+ GO("libva-x11.so.2", libvax11)
+@@ -299,6 +306,7 @@ GO("libp11-kit.so.0", p11kit)
+ GO("libtasn1.so.6", libtasn1)
+ GO("libnettle.so.8", libnettle8)
+ GO("libunistring.so.2", libunistring2)
++GO("libunistring.so", libunistring2)
+ GO("libhogweed.so.6", libhogweed6)
+ GO("libsqlite3.so.0", libsqlite3)
+ GO("libtiff.so.5", libtiff5)
+diff --git a/src/wrapped/wrappedbrotlidec.c b/src/wrapped/wrappedbrotlidec.c
+index dab1dd329..ce2372568 100644
+--- a/src/wrapped/wrappedbrotlidec.c
++++ b/src/wrapped/wrappedbrotlidec.c
+@@ -17,6 +17,7 @@
+ #include "emu/x64emu_private.h"
+ 
+ const char* brotlidecName = "libbrotlidec.so.1";
++#define ALTNAME "libbrotlidec.so"
+ #define LIBNAME brotlidec
+ 
+ #define ADDED_FUNCTIONS()           \
+diff --git a/src/wrapped/wrappedcairo.c b/src/wrapped/wrappedcairo.c
+index eaf417662..421760fa4 100644
+--- a/src/wrapped/wrappedcairo.c
++++ b/src/wrapped/wrappedcairo.c
+@@ -19,6 +19,7 @@
+ #include "myalign.h"
+ 
+ const char* cairoName = "libcairo.so.2";
++#define ALTNAME "libcairo.so"
+ #define LIBNAME cairo
+ 
+ #include "generated/wrappedcairotypes.h"
+diff --git a/src/wrapped/wrappedcairogobject.c b/src/wrapped/wrappedcairogobject.c
+index 95c0a8585..e2e7cd572 100644
+--- a/src/wrapped/wrappedcairogobject.c
++++ b/src/wrapped/wrappedcairogobject.c
+@@ -13,6 +13,7 @@
+ #include "x64emu.h"
+ 
+ const char* cairogobjectName = "libcairo-gobject.so.2";
++#define ALTNAME "libcairo-gobject.so"
+ #define LIBNAME cairogobject
+ 
+ #include "wrappedlib_init.h"
+diff --git a/src/wrapped/wrappedgthread2.c b/src/wrapped/wrappedgthread2.c
+index e4bd71385..46e89cb9f 100644
+--- a/src/wrapped/wrappedgthread2.c
++++ b/src/wrapped/wrappedgthread2.c
+@@ -20,6 +20,7 @@
+ #include "gtkclass.h"
+ 
+ const char* gthread2Name = "libgthread-2.0.so.0";
++#define ALTNAME "libgthread-2.0.so"
+ #define LIBNAME gthread2
+ 
+ #define ADDED_FUNCTIONS() \
+diff --git a/src/wrapped/wrappedharfbuzzsubset.c b/src/wrapped/wrappedharfbuzzsubset.c
+index 42bba0889..0dde36e9e 100644
+--- a/src/wrapped/wrappedharfbuzzsubset.c
++++ b/src/wrapped/wrappedharfbuzzsubset.c
+@@ -14,6 +14,7 @@
+ #include "debug.h"
+ 
+ const char* harfbuzzsubsetName = "libharfbuzz-subset.so.0";
++#define ALTNAME "libharfbuzz-subset.so"
+ #define LIBNAME harfbuzzsubset
+ 
+ #include "wrappedlib_init.h"
+diff --git a/src/wrapped/wrappedlibharfbuzz.c b/src/wrapped/wrappedlibharfbuzz.c
+index 6b5f9411f..c7d3cab3a 100644
+--- a/src/wrapped/wrappedlibharfbuzz.c
++++ b/src/wrapped/wrappedlibharfbuzz.c
+@@ -15,6 +15,7 @@
+ #include "callback.h"
+ 
+ const char* libharfbuzzName = "libharfbuzz.so.0";
++#define ALTNAME "libharfbuzz.so"
+ #define LIBNAME libharfbuzz
+ 
+ #include "generated/wrappedlibharfbuzztypes.h"
+diff --git a/src/wrapped/wrappedpixman1.c b/src/wrapped/wrappedpixman1.c
+index 77b029a0d..714e585b5 100644
+--- a/src/wrapped/wrappedpixman1.c
++++ b/src/wrapped/wrappedpixman1.c
+@@ -12,6 +12,7 @@
+ #include "x64emu.h"
+ 
+ const char* pixman1Name = "libpixman-1.so.0";
++#define ALTNAME "libpixman-1.so"
+ #define LIBNAME pixman1
+ 
+ #include "wrappedlib_init.h"

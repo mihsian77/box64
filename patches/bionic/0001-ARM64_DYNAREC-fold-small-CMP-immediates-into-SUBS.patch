@@ -1,0 +1,130 @@
+From a30b375a27bda27fb01ebfa0ebbfcbec4a61eff8 Mon Sep 17 00:00:00 2001
+From: moon279 <209595350+mihsian77@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 17:29:33 +0800
+Subject: [PATCH] ARM64_DYNAREC: fold small CMP immediates into SUBS
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+CMP reg, imm with 0 < imm < 4096 can encode the constant straight
+into SUBS instead of materializing it first. The new emit_cmp32_c
+keeps the lazy/deferred flag path and AF exactly as emit_cmp32 does
+and only takes the shortcut when flags are computed eagerly, so flag
+semantics are unchanged.
+
+Based on tedin7/box64 commit 37405cdd, helper.h prototype hunk
+adapted to this tree's emit_test* signatures. 未验证-需真机: 静态旗标
+等价性核对+编译验证, 运行正确性需真机回归。
+
+动机: 小立即数比较免掉常量物化, 少一条指令。
+影响: 仅 CMP 32/64 位立即数路径(0x3D/组1 /7)且立即数落在 1..4095 时换发射。
+回滚: revert 本提交即可。
+---
+ src/dynarec/arm64/dynarec_arm64_00.c         |  8 +++-
+ src/dynarec/arm64/dynarec_arm64_emit_tests.c | 46 ++++++++++++++++++++
+ src/dynarec/arm64/dynarec_arm64_helper.h     |  2 +
+ 3 files changed, 54 insertions(+), 2 deletions(-)
+
+diff --git a/src/dynarec/arm64/dynarec_arm64_00.c b/src/dynarec/arm64/dynarec_arm64_00.c
+index 1e550f896..44ce68b3e 100644
+--- a/src/dynarec/arm64/dynarec_arm64_00.c
++++ b/src/dynarec/arm64/dynarec_arm64_00.c
+@@ -756,7 +756,9 @@ uintptr_t dynarec64_00(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nin
+             INST_NAME("CMP EAX, Id");
+             SETFLAGS(X_ALL, SF_SET_PENDING);
+             i64 = F32S;
+-            if(i64) {
++            if(i64 > 0 && i64 < 0x1000) {
++                emit_cmp32_c(dyn, ninst, rex, xRAX, i64, x2, x3, x4, x5);
++            } else if(i64) {
+                 MOV64xw(x2, i64);
+                 emit_cmp32(dyn, ninst, rex, xRAX, x2, x3, x4, x5);
+             } else
+@@ -1458,7 +1460,9 @@ uintptr_t dynarec64_00(dynarec_arm_t* dyn, uintptr_t addr, uintptr_t ip, int nin
+                     SETFLAGS(X_ALL, SF_SET_PENDING);
+                     GETED((opcode==0x81)?4:1);
+                     if(opcode==0x81) i64 = F32S; else i64 = F8S;
+-                    if(i64) {
++                    if(i64 > 0 && i64 < 0x1000) {
++                        emit_cmp32_c(dyn, ninst, rex, ed, i64, x2, x3, x4, x5);
++                    } else if(i64) {
+                         MOV64xw(x2, i64);
+                         emit_cmp32(dyn, ninst, rex, ed, x2, x3, x4, x5);
+                     } else
+diff --git a/src/dynarec/arm64/dynarec_arm64_emit_tests.c b/src/dynarec/arm64/dynarec_arm64_emit_tests.c
+index 03887a719..b05c548bd 100644
+--- a/src/dynarec/arm64/dynarec_arm64_emit_tests.c
++++ b/src/dynarec/arm64/dynarec_arm64_emit_tests.c
+@@ -77,6 +77,52 @@ void emit_cmp32(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int s2, int s3
+     }
+ }
+ 
++// Pons 0005: emit CMP32 of s1 against a constant 0 < c < 4096, using s2..s5 as
++// scratch. Without pending flags or AF the constant is encoded in SUBS itself.
++void emit_cmp32_c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int64_t c, int s2, int s3, int s4, int s5)
++{
++    int fallback = 0;
++    IFX_PENDOR0 { fallback = 1; }
++    IFX(X_AF) { fallback = 1; }
++    if (fallback) {
++        MOV64xw(s2, c);
++        emit_cmp32(dyn, ninst, rex, s1, s2, s3, s4, s5);
++        return;
++    }
++    SET_DFNONE();
++    SUBSxw_U12(s5, s1, c);   // res = s1 - c
++    IFX(X_ZF) {
++        IFNATIVE(NF_EQ) {} else {
++            CSETw(s4, cEQ);
++            BFIw(xFlags, s4, F_ZF, 1);
++        }
++    }
++    IFX(X_CF) {
++        // inverted carry
++        IFNATIVE(NF_CF) {
++            GEN_INVERTED_CARRY();
++        } else {
++            CSETw(s4, cCC);
++            BFIw(xFlags, s4, F_CF, 1);
++        }
++    }
++    IFX(X_OF) {
++        IFNATIVE(NF_VF) {} else {
++            CSETw(s4, cVS);
++            BFIw(xFlags, s4, F_OF, 1);
++        }
++    }
++    IFX(X_SF) {
++        IFNATIVE(NF_SF) {} else {
++            LSRxw(s3, s5, (rex.w)?63:31);
++            BFIw(xFlags, s3, F_SF, 1);
++        }
++    }
++    IFX(X_PF) {
++        emit_pf(dyn, ninst, s5, s4);
++    }
++}
++
+ // emit CMP32 instruction, from cmp s1 , 0, using s3 and s4 as scratch
+ void emit_cmp32_0(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int s3, int s4)
+ {
+diff --git a/src/dynarec/arm64/dynarec_arm64_helper.h b/src/dynarec/arm64/dynarec_arm64_helper.h
+index 26a264b17..38f348c98 100644
+--- a/src/dynarec/arm64/dynarec_arm64_helper.h
++++ b/src/dynarec/arm64/dynarec_arm64_helper.h
+@@ -1270,6 +1270,7 @@
+ #define emit_cmp8_0     STEPNAME(emit_cmp8_0)
+ #define emit_cmp16_0    STEPNAME(emit_cmp16_0)
+ #define emit_cmp32_0    STEPNAME(emit_cmp32_0)
++#define emit_cmp32_c    STEPNAME(emit_cmp32_c)
+ #define emit_test8      STEPNAME(emit_test8)
+ #define emit_test8c     STEPNAME(emit_test8c)
+ #define emit_test16     STEPNAME(emit_test16)
+@@ -1446,6 +1447,7 @@ void emit_cmp32(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int s2, int s3
+ void emit_cmp8_0(dynarec_arm_t* dyn, int ninst, int s1, int s3, int s4);
+ void emit_cmp16_0(dynarec_arm_t* dyn, int ninst, int s1, int s3, int s4);
+ void emit_cmp32_0(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int s3, int s4);
++void emit_cmp32_c(dynarec_arm_t* dyn, int ninst, rex_t rex, int s1, int64_t c, int s2, int s3, int s4, int s5);
+ void emit_test8(dynarec_arm_t* dyn, int ninst, int s1, int s2, int s3, int s4);
+ void emit_test8c(dynarec_arm_t* dyn, int ninst, int s1, uint32_t c, int s3, int s4);
+ void emit_test16(dynarec_arm_t* dyn, int ninst, int s1, int s2, int s3, int s4);

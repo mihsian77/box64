@@ -1,0 +1,33 @@
+From 52e7c917985b38284ada0008c3bbf3379f34692b Mon Sep 17 00:00:00 2001
+From: moon279 <209595350+mihsian77@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 15:47:48 +0800
+Subject: [PATCH] =?UTF-8?q?bionic:=20=E8=A1=A5=20libwayland-egl=20/=20libw?=
+ =?UTF-8?q?ayland-client=20=E6=97=A0=E7=89=88=E6=9C=AC=E5=8F=B7=E6=98=A0?=
+ =?UTF-8?q?=E5=B0=84?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+部分发行版和自制运行时只提供不带版本后缀的 .so，wrapper 查表按精确名匹配，
+缺这两条就报找不到库。
+
+影响: src/library_list.h
+回滚: git revert 本条
+---
+ src/library_list.h | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/src/library_list.h b/src/library_list.h
+index bdfce6ad8..547cdf77a 100644
+--- a/src/library_list.h
++++ b/src/library_list.h
+@@ -260,7 +260,9 @@ GO("liblcms2.so.2", lcms2)
+ GO("libevent-2.1.so.7", event21)
+ GO("libsoftokn3.so", softokn3)
+ GO("libwayland-egl.so.1", waylandegl)
++GO("libwayland-egl.so", waylandegl)
+ GO("libwayland-client.so.0", waylandclient)
++GO("libwayland-client.so", waylandclient)
+ GO("libwayland-cursor.so.0", waylandcursor)
+ GO("libva.so.2", libva)
+ GO("libva-drm.so.2", libvadrm)

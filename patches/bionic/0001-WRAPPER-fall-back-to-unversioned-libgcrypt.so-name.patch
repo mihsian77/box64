@@ -1,0 +1,44 @@
+From 95c892a4b0a7fc333b852f4efbd38ac3c2625060 Mon Sep 17 00:00:00 2001
+From: moon279 <209595350+mihsian77@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 16:51:46 +0800
+Subject: [PATCH] WRAPPER: fall back to unversioned libgcrypt.so name
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Some bionic ROMs only ship the unversioned soname. Mirror the libgmp
+fallback so the gcrypt wrapper still binds when libgcrypt.so.20 is
+missing.
+
+动机: 部分 ROM 只有无版本号 libgcrypt.so, 原 wrapper 绑不上。
+影响: 仅加载路径新增回退名, 符号桥接逻辑不变。
+回滚: revert 本提交即可。
+---
+ src/library_list.h          | 1 +
+ src/wrapped/wrappedgcrypt.c | 1 +
+ 2 files changed, 2 insertions(+)
+
+diff --git a/src/library_list.h b/src/library_list.h
+index 5fb481a12..819d16bc7 100644
+--- a/src/library_list.h
++++ b/src/library_list.h
+@@ -128,6 +128,7 @@ GO("libcrypto.so.3", crypto3)
+ GO("libssl.so.3", libssl3)
+ GO("libcrypt.so.1", libcrypt)
+ GO("libgcrypt.so.20", gcrypt)
++GO("libgcrypt.so", gcrypt)
+ GO("libutil.so.1", util)
+ GO("libuuid.so.1", libuuid)
+ GO("libresolv.so.2", libresolv)
+diff --git a/src/wrapped/wrappedgcrypt.c b/src/wrapped/wrappedgcrypt.c
+index dc3e3e7c3..e043467d4 100644
+--- a/src/wrapped/wrappedgcrypt.c
++++ b/src/wrapped/wrappedgcrypt.c
+@@ -19,6 +19,7 @@
+ #include "myalign.h"
+ 
+ const char* gcryptName = "libgcrypt.so.20";
++#define ALTNAME "libgcrypt.so"
+ #define LIBNAME gcrypt
+ 
+ typedef uint32_t  (*uFpppp_t)(void*, void*, void*, void*);

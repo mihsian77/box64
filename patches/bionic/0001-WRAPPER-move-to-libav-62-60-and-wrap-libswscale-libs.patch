@@ -1,0 +1,971 @@
+From 1d8221d083bfda36a335fb40bfbb3b1bc12766b6 Mon Sep 17 00:00:00 2001
+From: moon279 <209595350+mihsian77@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 10:48:05 +0800
+Subject: [PATCH] WRAPPER: move to libav 62/60 and wrap
+ libswscale/libswresample
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+主流的 Hybrid bionic 包对准的是 ffmpeg 62 系（avcodec/avformat .62、
+avutil .60），我们的 bionic 支还停在 58/56，跑现代 rootfs 的播放路径会
+直接报缺库。swscale 和 swresample 之前根本没注册，转封装和采样转换的
+调用全落在未定义符号上。
+
+按上游的 wrapper 换代方式处理：58/56 整套改名升到 62/60，公私两头的
+符号表跟着新 ABI 走；新增 swscale9 与 swresample6，CMake 和
+library_list 同步注册。
+
+注意这是替换不是并存：avutil56 与 avutil60 的 my_* 辅助函数同名，
+两代同时编出来会重复定义，实测 ld.lld 直接报 duplicate symbol，所以
+只保留 62/60 一代。仍用 ffmpeg 58 的老 rootfs 会缺映射，属于已知代价。
+
+影响：wrapper 注册表和生成代码变动，转译核心逻辑未动。回滚：单笔
+revert 后可退回 58/56 一代。
+---
+ CMakeLists.txt                                |  8 ++--
+ src/emu/x64printer.c                          |  6 +++
+ src/library_list.h                            |  8 ++--
+ src/wrapped/generated/functions_list.txt      | 11 +++--
+ .../generated/wrappedlibavcodec62defs.h       |  9 ++++
+ .../generated/wrappedlibavcodec62types.h      | 18 ++++++++
+ .../generated/wrappedlibavcodec62undefs.h     |  9 ++++
+ .../generated/wrappedlibavformat62defs.h      |  9 ++++
+ .../generated/wrappedlibavformat62types.h     | 20 +++++++++
+ .../generated/wrappedlibavformat62undefs.h    |  9 ++++
+ .../generated/wrappedlibavutil60defs.h        |  9 ++++
+ .../generated/wrappedlibavutil60types.h       | 44 +++++++++++++++++++
+ .../generated/wrappedlibavutil60undefs.h      |  9 ++++
+ .../generated/wrappedlibswresample6defs.h     |  9 ++++
+ .../generated/wrappedlibswresample6types.h    | 18 ++++++++
+ .../generated/wrappedlibswresample6undefs.h   |  9 ++++
+ .../generated/wrappedlibswscale9defs.h        |  9 ++++
+ .../generated/wrappedlibswscale9types.h       | 18 ++++++++
+ .../generated/wrappedlibswscale9undefs.h      |  9 ++++
+ src/wrapped/generated/wrapper.c               |  9 ++++
+ src/wrapped/generated/wrapper.h               |  3 ++
+ ...edlibavcodec58.c => wrappedlibavcodec62.c} | 13 +++---
+ ...rivate.h => wrappedlibavcodec62_private.h} |  0
+ ...libavformat58.c => wrappedlibavformat62.c} | 21 +++++----
+ ...ivate.h => wrappedlibavformat62_private.h} |  4 +-
+ ...ppedlibavutil56.c => wrappedlibavutil60.c} | 31 +++++++------
+ ...private.h => wrappedlibavutil60_private.h} |  4 ++
+ src/wrapped/wrappedlibswresample6.c           | 20 +++++++++
+ src/wrapped/wrappedlibswresample6_private.h   |  9 ++++
+ src/wrapped/wrappedlibswscale9.c              | 20 +++++++++
+ src/wrapped/wrappedlibswscale9_private.h      |  7 +++
+ 31 files changed, 343 insertions(+), 39 deletions(-)
+ create mode 100644 src/wrapped/generated/wrappedlibavcodec62defs.h
+ create mode 100644 src/wrapped/generated/wrappedlibavcodec62types.h
+ create mode 100644 src/wrapped/generated/wrappedlibavcodec62undefs.h
+ create mode 100644 src/wrapped/generated/wrappedlibavformat62defs.h
+ create mode 100644 src/wrapped/generated/wrappedlibavformat62types.h
+ create mode 100644 src/wrapped/generated/wrappedlibavformat62undefs.h
+ create mode 100644 src/wrapped/generated/wrappedlibavutil60defs.h
+ create mode 100644 src/wrapped/generated/wrappedlibavutil60types.h
+ create mode 100644 src/wrapped/generated/wrappedlibavutil60undefs.h
+ create mode 100644 src/wrapped/generated/wrappedlibswresample6defs.h
+ create mode 100644 src/wrapped/generated/wrappedlibswresample6types.h
+ create mode 100644 src/wrapped/generated/wrappedlibswresample6undefs.h
+ create mode 100644 src/wrapped/generated/wrappedlibswscale9defs.h
+ create mode 100644 src/wrapped/generated/wrappedlibswscale9types.h
+ create mode 100644 src/wrapped/generated/wrappedlibswscale9undefs.h
+ rename src/wrapped/{wrappedlibavcodec58.c => wrappedlibavcodec62.c} (73%)
+ rename src/wrapped/{wrappedlibavcodec58_private.h => wrappedlibavcodec62_private.h} (100%)
+ rename src/wrapped/{wrappedlibavformat58.c => wrappedlibavformat62.c} (83%)
+ rename src/wrapped/{wrappedlibavformat58_private.h => wrappedlibavformat62_private.h} (98%)
+ rename src/wrapped/{wrappedlibavutil56.c => wrappedlibavutil60.c} (91%)
+ rename src/wrapped/{wrappedlibavutil56_private.h => wrappedlibavutil60_private.h} (99%)
+ create mode 100644 src/wrapped/wrappedlibswresample6.c
+ create mode 100644 src/wrapped/wrappedlibswresample6_private.h
+ create mode 100644 src/wrapped/wrappedlibswscale9.c
+ create mode 100644 src/wrapped/wrappedlibswscale9_private.h
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index aedba16ad..21ba8bdc4 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -674,9 +674,11 @@ set(WRAPPEDS
+     "${BOX64_ROOT}/src/wrapped/wrappedlcms2.c"
+     "${BOX64_ROOT}/src/wrapped/wrappedldlinux.c"
+     "${BOX64_ROOT}/src/wrapped/wrappedlibasound.c"
+-    "${BOX64_ROOT}/src/wrapped/wrappedlibavcodec58.c"
+-    "${BOX64_ROOT}/src/wrapped/wrappedlibavformat58.c"
+-    "${BOX64_ROOT}/src/wrapped/wrappedlibavutil56.c"
++    "${BOX64_ROOT}/src/wrapped/wrappedlibavcodec62.c"
++    "${BOX64_ROOT}/src/wrapped/wrappedlibavformat62.c"
++    "${BOX64_ROOT}/src/wrapped/wrappedlibavutil60.c"
++    "${BOX64_ROOT}/src/wrapped/wrappedlibswresample6.c"
++    "${BOX64_ROOT}/src/wrapped/wrappedlibswscale9.c"
+     "${BOX64_ROOT}/src/wrapped/wrappedlibblas.c"
+     "${BOX64_ROOT}/src/wrapped/wrappedlibbsd.c"
+     "${BOX64_ROOT}/src/wrapped/wrappedlibc.c"
+diff --git a/src/emu/x64printer.c b/src/emu/x64printer.c
+index 4f7675b06..7953ea179 100644
+--- a/src/emu/x64printer.c
++++ b/src/emu/x64printer.c
+@@ -1382,6 +1382,8 @@ void x64Print(x64emu_t* emu, char* buff, size_t buffsz, const char* func, int ti
+         snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIp ", %" PRIu64 ", %" PRIu64 ")", tid, *(void**)(R_RSP), func, (void*)R_RDI, (uint64_t)R_RSI, (uint64_t)R_RDX);
+     } else if (w == UFppi) {
+         snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIp ", %" PRIp ", %" PRIi32 ")", tid, *(void**)(R_RSP), func, (void*)R_RDI, (void*)R_RSI, (int32_t)R_RDX);
++    } else if (w == UFppp) {
++        snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIp ", %" PRIp ", %" PRIp ")", tid, *(void**)(R_RSP), func, (void*)R_RDI, (void*)R_RSI, (void*)R_RDX);
+     } else if (w == fFuii) {
+         snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIu32 ", %" PRIi32 ", %" PRIi32 ")", tid, *(void**)(R_RSP), func, (uint32_t)R_RDI, (int32_t)R_RSI, (int32_t)R_RDX);
+     } else if (w == fFupf) {
+@@ -6894,6 +6896,8 @@ void x64Print(x64emu_t* emu, char* buff, size_t buffsz, const char* func, int ti
+         snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIp ", %" PRIu64 ", %" PRIp ", %" PRIp ", %" PRIp ", %" PRIp ", %" PRIp ", %" PRIp ", %" PRIp ")", tid, *(void**)(R_RSP), func, (void*)R_RDI, (uintptr_t)R_RSI, (void*)R_RDX, (void*)R_RCX, (void*)R_R8, (void*)R_R9, *(void**)(R_RSP + 8), *(void**)(R_RSP + 16), *(void**)(R_RSP + 24));
+     } else if (w == iFppiiiiiii) {
+         snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIp ", %" PRIp ", %" PRIi32 ", %" PRIi32 ", %" PRIi32 ", %" PRIi32 ", %" PRIi32 ", %" PRIi32 ", %" PRIi32 ")", tid, *(void**)(R_RSP), func, (void*)R_RDI, (void*)R_RSI, (int32_t)R_RDX, (int32_t)R_RCX, (int32_t)R_R8, (int32_t)R_R9, *(int32_t*)(R_RSP + 8), *(int32_t*)(R_RSP + 16), *(int32_t*)(R_RSP + 24));
++    } else if (w == iFppiipiiip) {
++        snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIp ", %" PRIp ", %" PRIi32 ", %" PRIi32 ", %" PRIp ", %" PRIi32 ", %" PRIi32 ", %" PRIi32 ", %" PRIp ")", tid, *(void**)(R_RSP), func, (void*)R_RDI, (void*)R_RSI, (int32_t)R_RDX, (int32_t)R_RCX, (void*)R_R8, (int32_t)R_R9, *(int32_t*)(R_RSP + 8), *(int32_t*)(R_RSP + 16), *(void**)(R_RSP + 24));
+     } else if (w == iFppipiiipi) {
+         snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIp ", %" PRIp ", %" PRIi32 ", %" PRIp ", %" PRIi32 ", %" PRIi32 ", %" PRIi32 ", %" PRIp ", %" PRIi32 ")", tid, *(void**)(R_RSP), func, (void*)R_RDI, (void*)R_RSI, (int32_t)R_RDX, (void*)R_RCX, (int32_t)R_R8, (int32_t)R_R9, *(int32_t*)(R_RSP + 8), *(void**)(R_RSP + 16), *(int32_t*)(R_RSP + 24));
+     } else if (w == iFppippippp) {
+@@ -7384,6 +7388,8 @@ void x64Print(x64emu_t* emu, char* buff, size_t buffsz, const char* func, int ti
+         snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIp ", %" PRIp ", %" PRIu32 ", %" PRIi32 ", %" PRIi32 ", %" PRIp ", %" PRIu32 ", %" PRIu32 ", %" PRIi32 ", %" PRIi32 ")", tid, *(void**)(R_RSP), func, (void*)R_RDI, (void*)R_RSI, (uint32_t)R_RDX, (int32_t)R_RCX, (int32_t)R_R8, (void*)R_R9, *(uint32_t*)(R_RSP + 8), *(uint32_t*)(R_RSP + 16), *(int32_t*)(R_RSP + 24), *(int32_t*)(R_RSP + 32));
+     } else if (w == pFEpppppppppp) {
+         snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIp ", %" PRIp ", %" PRIp ", %" PRIp ", %" PRIp ", %" PRIp ", %" PRIp ", %" PRIp ", %" PRIp ", %" PRIp ")", tid, *(void**)(R_RSP), func, (void*)R_RDI, (void*)R_RSI, (void*)R_RDX, (void*)R_RCX, (void*)R_R8, (void*)R_R9, *(void**)(R_RSP + 8), *(void**)(R_RSP + 16), *(void**)(R_RSP + 24), *(void**)(R_RSP + 32));
++    } else if (w == pFpiiiiiiippp) {
++        snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIp ", %" PRIi32 ", %" PRIi32 ", %" PRIi32 ", %" PRIi32 ", %" PRIi32 ", %" PRIi32 ", %" PRIi32 ", %" PRIp ", %" PRIp ", %" PRIp ")", tid, *(void**)(R_RSP), func, (void*)R_RDI, (int32_t)R_RSI, (int32_t)R_RDX, (int32_t)R_RCX, (int32_t)R_R8, (int32_t)R_R9, *(int32_t*)(R_RSP + 8), *(int32_t*)(R_RSP + 16), *(void**)(R_RSP + 24), *(void**)(R_RSP + 32), *(void**)(R_RSP + 40));
+     } else if (w == pFpupppppuuuu) {
+         snprintf(buff, buffsz, "%04d|%p: Calling %s(%" PRIp ", %" PRIu32 ", %" PRIp ", %" PRIp ", %" PRIp ", %" PRIp ", %" PRIp ", %" PRIu32 ", %" PRIu32 ", %" PRIu32 ", %" PRIu32 ")", tid, *(void**)(R_RSP), func, (void*)R_RDI, (uint32_t)R_RSI, (void*)R_RDX, (void*)R_RCX, (void*)R_R8, (void*)R_R9, *(void**)(R_RSP + 8), *(uint32_t*)(R_RSP + 16), *(uint32_t*)(R_RSP + 24), *(uint32_t*)(R_RSP + 32), *(uint32_t*)(R_RSP + 40));
+     } else if (w == pFpppppppuipp) {
+diff --git a/src/library_list.h b/src/library_list.h
+index 700ddf584..37dbe84b0 100644
+--- a/src/library_list.h
++++ b/src/library_list.h
+@@ -449,9 +449,11 @@ GO("libmpg123.so.0", mpg123)
+ GO("libxml2.so.2", xml2)
+ GO("libgpgme.so.11", libgpgme)
+ 
+-GO("libavutil.so.56", libavutil56)
+-GO("libavformat.so.58", libavformat58)
+-GO("libavcodec.so.58", libavcodec58)
++GO("libavutil.so.60", libavutil60)
++GO("libavformat.so.62", libavformat62)
++GO("libavcodec.so.62", libavcodec62)
++GO("libswresample.so.6", libswresample6)
++GO("libswscale.so.9", libswscale9)
+ 
+ GO("libavahi-client.so.3", avahiclient)
+ GO("libavahi-common.so.3", avahicommon)
+diff --git a/src/wrapped/generated/functions_list.txt b/src/wrapped/generated/functions_list.txt
+index 05a6adafd..a16c3ecdb 100644
+--- a/src/wrapped/generated/functions_list.txt
++++ b/src/wrapped/generated/functions_list.txt
+@@ -779,6 +779,7 @@
+ #() UFpup
+ #() UFpUU
+ #() UFppi
++#() UFppp
+ #() UFbCC
+ #() UFbCu
+ #() UFbCp
+@@ -3750,6 +3751,7 @@
+ #() iFpLpppupup
+ #() iFpLppppppp
+ #() iFppiiiiiii
++#() iFppiipiiip
+ #() iFppipiiipi
+ #() iFppippippp
+ #() iFppuLLpupp
+@@ -4017,6 +4019,7 @@
+ #() pFEppiiLpppip
+ #() pFEppuiipuuii
+ #() pFEpppppppppp
++#() pFpiiiiiiippp
+ #() pFpupppppuuuu
+ #() pFpppppppuipp
+ #() pFppppppppppp
+@@ -5543,11 +5546,11 @@ wrappedlibasound:
+   - snd_mixer_elem_new
+ - iFppupp:
+   - snd_pcm_hook_add
+-wrappedlibavcodec58:
+-wrappedlibavformat58:
++wrappedlibavcodec62:
++wrappedlibavformat62:
+ - pFpiipppp:
+   - avio_alloc_context
+-wrappedlibavutil56:
++wrappedlibavutil60:
+ - vFp:
+   - av_log_set_callback
+ - pFl:
+@@ -6754,6 +6757,8 @@ wrappedlibssl3:
+   - SSL_callback_ctrl
+ - iFlpppp:
+   - SSL_get_ex_new_index
++wrappedlibswresample6:
++wrappedlibswscale9:
+ wrappedlibtasn1:
+ wrappedlibtiff5:
+ - vFppV:
+diff --git a/src/wrapped/generated/wrappedlibavcodec62defs.h b/src/wrapped/generated/wrappedlibavcodec62defs.h
+new file mode 100644
+index 000000000..cdb7bc4c2
+--- /dev/null
++++ b/src/wrapped/generated/wrappedlibavcodec62defs.h
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: MIT
++/*******************************************************************
++ * File automatically generated by rebuild_wrappers.py (v2.5.0.24) *
++ *******************************************************************/
++#ifndef __wrappedlibavcodec62DEFS_H_
++#define __wrappedlibavcodec62DEFS_H_
++
++
++#endif // __wrappedlibavcodec62DEFS_H_
+diff --git a/src/wrapped/generated/wrappedlibavcodec62types.h b/src/wrapped/generated/wrappedlibavcodec62types.h
+new file mode 100644
+index 000000000..23b9722b8
+--- /dev/null
++++ b/src/wrapped/generated/wrappedlibavcodec62types.h
+@@ -0,0 +1,18 @@
++// SPDX-License-Identifier: MIT
++/*******************************************************************
++ * File automatically generated by rebuild_wrappers.py (v2.5.0.24) *
++ *******************************************************************/
++#ifndef __wrappedlibavcodec62TYPES_H_
++#define __wrappedlibavcodec62TYPES_H_
++
++#ifndef LIBNAME
++#error You should only #include this file inside a wrapped*.c file
++#endif
++#ifndef ADDED_FUNCTIONS
++#define ADDED_FUNCTIONS() 
++#endif
++
++
++#define SUPER() ADDED_FUNCTIONS()
++
++#endif // __wrappedlibavcodec62TYPES_H_
+diff --git a/src/wrapped/generated/wrappedlibavcodec62undefs.h b/src/wrapped/generated/wrappedlibavcodec62undefs.h
+new file mode 100644
+index 000000000..a709564d8
+--- /dev/null
++++ b/src/wrapped/generated/wrappedlibavcodec62undefs.h
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: MIT
++/*******************************************************************
++ * File automatically generated by rebuild_wrappers.py (v2.5.0.24) *
++ *******************************************************************/
++#ifndef __wrappedlibavcodec62UNDEFS_H_
++#define __wrappedlibavcodec62UNDEFS_H_
++
++
++#endif // __wrappedlibavcodec62UNDEFS_H_
+diff --git a/src/wrapped/generated/wrappedlibavformat62defs.h b/src/wrapped/generated/wrappedlibavformat62defs.h
+new file mode 100644
+index 000000000..568f7f2e8
+--- /dev/null
++++ b/src/wrapped/generated/wrappedlibavformat62defs.h
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: MIT
++/*******************************************************************
++ * File automatically generated by rebuild_wrappers.py (v2.5.0.24) *
++ *******************************************************************/
++#ifndef __wrappedlibavformat62DEFS_H_
++#define __wrappedlibavformat62DEFS_H_
++
++
++#endif // __wrappedlibavformat62DEFS_H_
+diff --git a/src/wrapped/generated/wrappedlibavformat62types.h b/src/wrapped/generated/wrappedlibavformat62types.h
+new file mode 100644
+index 000000000..3b132b7c5
+--- /dev/null
++++ b/src/wrapped/generated/wrappedlibavformat62types.h
+@@ -0,0 +1,20 @@
++// SPDX-License-Identifier: MIT
++/*******************************************************************
++ * File automatically generated by rebuild_wrappers.py (v2.5.0.24) *
++ *******************************************************************/
++#ifndef __wrappedlibavformat62TYPES_H_
++#define __wrappedlibavformat62TYPES_H_
++
++#ifndef LIBNAME
++#error You should only #include this file inside a wrapped*.c file
++#endif
++#ifndef ADDED_FUNCTIONS
++#define ADDED_FUNCTIONS() 
++#endif
++
++typedef void* (*pFpiipppp_t)(void*, int32_t, int32_t, void*, void*, void*, void*);
++
++#define SUPER() ADDED_FUNCTIONS() \
++	GO(avio_alloc_context, pFpiipppp_t)
++
++#endif // __wrappedlibavformat62TYPES_H_
+diff --git a/src/wrapped/generated/wrappedlibavformat62undefs.h b/src/wrapped/generated/wrappedlibavformat62undefs.h
+new file mode 100644
+index 000000000..48ddb949d
+--- /dev/null
++++ b/src/wrapped/generated/wrappedlibavformat62undefs.h
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: MIT
++/*******************************************************************
++ * File automatically generated by rebuild_wrappers.py (v2.5.0.24) *
++ *******************************************************************/
++#ifndef __wrappedlibavformat62UNDEFS_H_
++#define __wrappedlibavformat62UNDEFS_H_
++
++
++#endif // __wrappedlibavformat62UNDEFS_H_
+diff --git a/src/wrapped/generated/wrappedlibavutil60defs.h b/src/wrapped/generated/wrappedlibavutil60defs.h
+new file mode 100644
+index 000000000..543e9b4ec
+--- /dev/null
++++ b/src/wrapped/generated/wrappedlibavutil60defs.h
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: MIT
++/*******************************************************************
++ * File automatically generated by rebuild_wrappers.py (v2.5.0.24) *
++ *******************************************************************/
++#ifndef __wrappedlibavutil60DEFS_H_
++#define __wrappedlibavutil60DEFS_H_
++
++
++#endif // __wrappedlibavutil60DEFS_H_
+diff --git a/src/wrapped/generated/wrappedlibavutil60types.h b/src/wrapped/generated/wrappedlibavutil60types.h
+new file mode 100644
+index 000000000..f3e944772
+--- /dev/null
++++ b/src/wrapped/generated/wrappedlibavutil60types.h
+@@ -0,0 +1,44 @@
++// SPDX-License-Identifier: MIT
++/*******************************************************************
++ * File automatically generated by rebuild_wrappers.py (v2.5.0.24) *
++ *******************************************************************/
++#ifndef __wrappedlibavutil60TYPES_H_
++#define __wrappedlibavutil60TYPES_H_
++
++#ifndef LIBNAME
++#error You should only #include this file inside a wrapped*.c file
++#endif
++#ifndef ADDED_FUNCTIONS
++#define ADDED_FUNCTIONS() 
++#endif
++
++typedef void (*vFp_t)(void*);
++typedef void* (*pFl_t)(intptr_t);
++typedef void* (*pFL_t)(uintptr_t);
++typedef void* (*pFip_t)(int32_t, void*);
++typedef void* (*pFpL_t)(void*, uintptr_t);
++typedef void* (*pFpV_t)(void*, ...);
++typedef void (*vFppV_t)(void*, void*, ...);
++typedef void (*vFppA_t)(void*, void*, va_list);
++typedef void (*vFpipV_t)(void*, int32_t, void*, ...);
++typedef uintptr_t (*LFpLpV_t)(void*, uintptr_t, void*, ...);
++typedef int32_t (*iFppppi_t)(void*, void*, void*, void*, int32_t);
++typedef void* (*pFpippi_t)(void*, int32_t, void*, void*, int32_t);
++typedef int32_t (*iFpppppppip_t)(void*, void*, void*, void*, void*, void*, void*, int32_t, void*);
++
++#define SUPER() ADDED_FUNCTIONS() \
++	GO(av_log_set_callback, vFp_t) \
++	GO(av_malloc_tracked, pFl_t) \
++	GO(av_mallocz_tracked, pFL_t) \
++	GO(av_buffer_pool_init, pFip_t) \
++	GO(av_realloc_tracked, pFpL_t) \
++	GO(av_asprintf, pFpV_t) \
++	GO(av_bprintf, vFppV_t) \
++	GO(av_vbprintf, vFppA_t) \
++	GO(av_log, vFpipV_t) \
++	GO(av_strlcatf, LFpLpV_t) \
++	GO(avpriv_slicethread_create, iFppppi_t) \
++	GO(av_buffer_create, pFpippi_t) \
++	GO(av_expr_parse, iFpppppppip_t)
++
++#endif // __wrappedlibavutil60TYPES_H_
+diff --git a/src/wrapped/generated/wrappedlibavutil60undefs.h b/src/wrapped/generated/wrappedlibavutil60undefs.h
+new file mode 100644
+index 000000000..e3ddf19a5
+--- /dev/null
++++ b/src/wrapped/generated/wrappedlibavutil60undefs.h
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: MIT
++/*******************************************************************
++ * File automatically generated by rebuild_wrappers.py (v2.5.0.24) *
++ *******************************************************************/
++#ifndef __wrappedlibavutil60UNDEFS_H_
++#define __wrappedlibavutil60UNDEFS_H_
++
++
++#endif // __wrappedlibavutil60UNDEFS_H_
+diff --git a/src/wrapped/generated/wrappedlibswresample6defs.h b/src/wrapped/generated/wrappedlibswresample6defs.h
+new file mode 100644
+index 000000000..214918377
+--- /dev/null
++++ b/src/wrapped/generated/wrappedlibswresample6defs.h
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: MIT
++/*******************************************************************
++ * File automatically generated by rebuild_wrappers.py (v2.5.0.24) *
++ *******************************************************************/
++#ifndef __wrappedlibswresample6DEFS_H_
++#define __wrappedlibswresample6DEFS_H_
++
++
++#endif // __wrappedlibswresample6DEFS_H_
+diff --git a/src/wrapped/generated/wrappedlibswresample6types.h b/src/wrapped/generated/wrappedlibswresample6types.h
+new file mode 100644
+index 000000000..6a00d3039
+--- /dev/null
++++ b/src/wrapped/generated/wrappedlibswresample6types.h
+@@ -0,0 +1,18 @@
++// SPDX-License-Identifier: MIT
++/*******************************************************************
++ * File automatically generated by rebuild_wrappers.py (v2.5.0.24) *
++ *******************************************************************/
++#ifndef __wrappedlibswresample6TYPES_H_
++#define __wrappedlibswresample6TYPES_H_
++
++#ifndef LIBNAME
++#error You should only #include this file inside a wrapped*.c file
++#endif
++#ifndef ADDED_FUNCTIONS
++#define ADDED_FUNCTIONS() 
++#endif
++
++
++#define SUPER() ADDED_FUNCTIONS()
++
++#endif // __wrappedlibswresample6TYPES_H_
+diff --git a/src/wrapped/generated/wrappedlibswresample6undefs.h b/src/wrapped/generated/wrappedlibswresample6undefs.h
+new file mode 100644
+index 000000000..539366d74
+--- /dev/null
++++ b/src/wrapped/generated/wrappedlibswresample6undefs.h
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: MIT
++/*******************************************************************
++ * File automatically generated by rebuild_wrappers.py (v2.5.0.24) *
++ *******************************************************************/
++#ifndef __wrappedlibswresample6UNDEFS_H_
++#define __wrappedlibswresample6UNDEFS_H_
++
++
++#endif // __wrappedlibswresample6UNDEFS_H_
+diff --git a/src/wrapped/generated/wrappedlibswscale9defs.h b/src/wrapped/generated/wrappedlibswscale9defs.h
+new file mode 100644
+index 000000000..5ffe8bec9
+--- /dev/null
++++ b/src/wrapped/generated/wrappedlibswscale9defs.h
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: MIT
++/*******************************************************************
++ * File automatically generated by rebuild_wrappers.py (v2.5.0.24) *
++ *******************************************************************/
++#ifndef __wrappedlibswscale9DEFS_H_
++#define __wrappedlibswscale9DEFS_H_
++
++
++#endif // __wrappedlibswscale9DEFS_H_
+diff --git a/src/wrapped/generated/wrappedlibswscale9types.h b/src/wrapped/generated/wrappedlibswscale9types.h
+new file mode 100644
+index 000000000..f6907c7cf
+--- /dev/null
++++ b/src/wrapped/generated/wrappedlibswscale9types.h
+@@ -0,0 +1,18 @@
++// SPDX-License-Identifier: MIT
++/*******************************************************************
++ * File automatically generated by rebuild_wrappers.py (v2.5.0.24) *
++ *******************************************************************/
++#ifndef __wrappedlibswscale9TYPES_H_
++#define __wrappedlibswscale9TYPES_H_
++
++#ifndef LIBNAME
++#error You should only #include this file inside a wrapped*.c file
++#endif
++#ifndef ADDED_FUNCTIONS
++#define ADDED_FUNCTIONS() 
++#endif
++
++
++#define SUPER() ADDED_FUNCTIONS()
++
++#endif // __wrappedlibswscale9TYPES_H_
+diff --git a/src/wrapped/generated/wrappedlibswscale9undefs.h b/src/wrapped/generated/wrappedlibswscale9undefs.h
+new file mode 100644
+index 000000000..64b029a18
+--- /dev/null
++++ b/src/wrapped/generated/wrappedlibswscale9undefs.h
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: MIT
++/*******************************************************************
++ * File automatically generated by rebuild_wrappers.py (v2.5.0.24) *
++ *******************************************************************/
++#ifndef __wrappedlibswscale9UNDEFS_H_
++#define __wrappedlibswscale9UNDEFS_H_
++
++
++#endif // __wrappedlibswscale9UNDEFS_H_
+diff --git a/src/wrapped/generated/wrapper.c b/src/wrapped/generated/wrapper.c
+index ae5ab0ba9..bc90fa7ce 100644
+--- a/src/wrapped/generated/wrapper.c
++++ b/src/wrapped/generated/wrapper.c
+@@ -815,6 +815,7 @@ typedef uint32_t (*uFbuU_t)(void*, uint32_t, uint64_t);
+ typedef uint64_t (*UFpup_t)(void*, uint32_t, void*);
+ typedef uint64_t (*UFpUU_t)(void*, uint64_t, uint64_t);
+ typedef uint64_t (*UFppi_t)(void*, void*, int32_t);
++typedef uint64_t (*UFppp_t)(void*, void*, void*);
+ typedef uint64_t (*UFbCC_t)(void*, uint8_t, uint8_t);
+ typedef uint64_t (*UFbCu_t)(void*, uint8_t, uint32_t);
+ typedef uint64_t (*UFbCp_t)(void*, uint8_t, void*);
+@@ -3778,6 +3779,7 @@ typedef int32_t (*iFpLpLpLLpp_t)(void*, uintptr_t, void*, uintptr_t, void*, uint
+ typedef int32_t (*iFpLpppupup_t)(void*, uintptr_t, void*, void*, void*, uint32_t, void*, uint32_t, void*);
+ typedef int32_t (*iFpLppppppp_t)(void*, uintptr_t, void*, void*, void*, void*, void*, void*, void*);
+ typedef int32_t (*iFppiiiiiii_t)(void*, void*, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t);
++typedef int32_t (*iFppiipiiip_t)(void*, void*, int32_t, int32_t, void*, int32_t, int32_t, int32_t, void*);
+ typedef int32_t (*iFppipiiipi_t)(void*, void*, int32_t, void*, int32_t, int32_t, int32_t, void*, int32_t);
+ typedef int32_t (*iFppippippp_t)(void*, void*, int32_t, void*, void*, int32_t, void*, void*, void*);
+ typedef int32_t (*iFppuLLpupp_t)(void*, void*, uint32_t, uintptr_t, uintptr_t, void*, uint32_t, void*, void*);
+@@ -4045,6 +4047,7 @@ typedef void* (*pFEpipppppppi_t)(x64emu_t*, void*, int32_t, void*, void*, void*,
+ typedef void* (*pFEppiiLpppip_t)(x64emu_t*, void*, void*, int32_t, int32_t, uintptr_t, void*, void*, void*, int32_t, void*);
+ typedef void* (*pFEppuiipuuii_t)(x64emu_t*, void*, void*, uint32_t, int32_t, int32_t, void*, uint32_t, uint32_t, int32_t, int32_t);
+ typedef void* (*pFEpppppppppp_t)(x64emu_t*, void*, void*, void*, void*, void*, void*, void*, void*, void*, void*);
++typedef void* (*pFpiiiiiiippp_t)(void*, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, int32_t, void*, void*, void*);
+ typedef void* (*pFpupppppuuuu_t)(void*, uint32_t, void*, void*, void*, void*, void*, uint32_t, uint32_t, uint32_t, uint32_t);
+ typedef void* (*pFpppppppuipp_t)(void*, void*, void*, void*, void*, void*, void*, uint32_t, int32_t, void*, void*);
+ typedef void* (*pFppppppppppp_t)(void*, void*, void*, void*, void*, void*, void*, void*, void*, void*, void*);
+@@ -5113,6 +5116,7 @@ void uFbuU(x64emu_t *emu, uintptr_t fcn) { uFbuU_t fn = (uFbuU_t)fcn; void *alig
+ void UFpup(x64emu_t *emu, uintptr_t fcn) { UFpup_t fn = (UFpup_t)fcn; R_RAX=fn((void*)R_RDI, (uint32_t)R_RSI, (void*)R_RDX); }
+ void UFpUU(x64emu_t *emu, uintptr_t fcn) { UFpUU_t fn = (UFpUU_t)fcn; R_RAX=fn((void*)R_RDI, (uint64_t)R_RSI, (uint64_t)R_RDX); }
+ void UFppi(x64emu_t *emu, uintptr_t fcn) { UFppi_t fn = (UFppi_t)fcn; R_RAX=fn((void*)R_RDI, (void*)R_RSI, (int32_t)R_RDX); }
++void UFppp(x64emu_t *emu, uintptr_t fcn) { UFppp_t fn = (UFppp_t)fcn; R_RAX=fn((void*)R_RDI, (void*)R_RSI, (void*)R_RDX); }
+ void UFbCC(x64emu_t *emu, uintptr_t fcn) { UFbCC_t fn = (UFbCC_t)fcn; void *aligned_xcb = align_xcb_connection((void*)R_RDI); R_RAX=fn(aligned_xcb, (uint8_t)R_RSI, (uint8_t)R_RDX); unalign_xcb_connection(aligned_xcb, (void*)R_RDI); }
+ void UFbCu(x64emu_t *emu, uintptr_t fcn) { UFbCu_t fn = (UFbCu_t)fcn; void *aligned_xcb = align_xcb_connection((void*)R_RDI); R_RAX=fn(aligned_xcb, (uint8_t)R_RSI, (uint32_t)R_RDX); unalign_xcb_connection(aligned_xcb, (void*)R_RDI); }
+ void UFbCp(x64emu_t *emu, uintptr_t fcn) { UFbCp_t fn = (UFbCp_t)fcn; void *aligned_xcb = align_xcb_connection((void*)R_RDI); R_RAX=fn(aligned_xcb, (uint8_t)R_RSI, (void*)R_RDX); unalign_xcb_connection(aligned_xcb, (void*)R_RDI); }
+@@ -8076,6 +8080,7 @@ void iFpLpLpLLpp(x64emu_t *emu, uintptr_t fcn) { iFpLpLpLLpp_t fn = (iFpLpLpLLpp
+ void iFpLpppupup(x64emu_t *emu, uintptr_t fcn) { iFpLpppupup_t fn = (iFpLpppupup_t)fcn; R_RAX=(int)fn((void*)R_RDI, (uintptr_t)R_RSI, (void*)R_RDX, (void*)R_RCX, (void*)R_R8, (uint32_t)R_R9, *(void**)(R_RSP + 8), *(uint32_t*)(R_RSP + 16), *(void**)(R_RSP + 24)); }
+ void iFpLppppppp(x64emu_t *emu, uintptr_t fcn) { iFpLppppppp_t fn = (iFpLppppppp_t)fcn; R_RAX=(int)fn((void*)R_RDI, (uintptr_t)R_RSI, (void*)R_RDX, (void*)R_RCX, (void*)R_R8, (void*)R_R9, *(void**)(R_RSP + 8), *(void**)(R_RSP + 16), *(void**)(R_RSP + 24)); }
+ void iFppiiiiiii(x64emu_t *emu, uintptr_t fcn) { iFppiiiiiii_t fn = (iFppiiiiiii_t)fcn; R_RAX=(int)fn((void*)R_RDI, (void*)R_RSI, (int32_t)R_RDX, (int32_t)R_RCX, (int32_t)R_R8, (int32_t)R_R9, *(int32_t*)(R_RSP + 8), *(int32_t*)(R_RSP + 16), *(int32_t*)(R_RSP + 24)); }
++void iFppiipiiip(x64emu_t *emu, uintptr_t fcn) { iFppiipiiip_t fn = (iFppiipiiip_t)fcn; R_RAX=(int)fn((void*)R_RDI, (void*)R_RSI, (int32_t)R_RDX, (int32_t)R_RCX, (void*)R_R8, (int32_t)R_R9, *(int32_t*)(R_RSP + 8), *(int32_t*)(R_RSP + 16), *(void**)(R_RSP + 24)); }
+ void iFppipiiipi(x64emu_t *emu, uintptr_t fcn) { iFppipiiipi_t fn = (iFppipiiipi_t)fcn; R_RAX=(int)fn((void*)R_RDI, (void*)R_RSI, (int32_t)R_RDX, (void*)R_RCX, (int32_t)R_R8, (int32_t)R_R9, *(int32_t*)(R_RSP + 8), *(void**)(R_RSP + 16), *(int32_t*)(R_RSP + 24)); }
+ void iFppippippp(x64emu_t *emu, uintptr_t fcn) { iFppippippp_t fn = (iFppippippp_t)fcn; R_RAX=(int)fn((void*)R_RDI, (void*)R_RSI, (int32_t)R_RDX, (void*)R_RCX, (void*)R_R8, (int32_t)R_R9, *(void**)(R_RSP + 8), *(void**)(R_RSP + 16), *(void**)(R_RSP + 24)); }
+ void iFppuLLpupp(x64emu_t *emu, uintptr_t fcn) { iFppuLLpupp_t fn = (iFppuLLpupp_t)fcn; R_RAX=(int)fn((void*)R_RDI, (void*)R_RSI, (uint32_t)R_RDX, (uintptr_t)R_RCX, (uintptr_t)R_R8, (void*)R_R9, *(uint32_t*)(R_RSP + 8), *(void**)(R_RSP + 16), *(void**)(R_RSP + 24)); }
+@@ -8343,6 +8348,7 @@ void pFEpipppppppi(x64emu_t *emu, uintptr_t fcn) { pFEpipppppppi_t fn = (pFEpipp
+ void pFEppiiLpppip(x64emu_t *emu, uintptr_t fcn) { pFEppiiLpppip_t fn = (pFEppiiLpppip_t)fcn; R_RAX=(uintptr_t)fn(emu, (void*)R_RDI, (void*)R_RSI, (int32_t)R_RDX, (int32_t)R_RCX, (uintptr_t)R_R8, (void*)R_R9, *(void**)(R_RSP + 8), *(void**)(R_RSP + 16), *(int32_t*)(R_RSP + 24), *(void**)(R_RSP + 32)); }
+ void pFEppuiipuuii(x64emu_t *emu, uintptr_t fcn) { pFEppuiipuuii_t fn = (pFEppuiipuuii_t)fcn; R_RAX=(uintptr_t)fn(emu, (void*)R_RDI, (void*)R_RSI, (uint32_t)R_RDX, (int32_t)R_RCX, (int32_t)R_R8, (void*)R_R9, *(uint32_t*)(R_RSP + 8), *(uint32_t*)(R_RSP + 16), *(int32_t*)(R_RSP + 24), *(int32_t*)(R_RSP + 32)); }
+ void pFEpppppppppp(x64emu_t *emu, uintptr_t fcn) { pFEpppppppppp_t fn = (pFEpppppppppp_t)fcn; R_RAX=(uintptr_t)fn(emu, (void*)R_RDI, (void*)R_RSI, (void*)R_RDX, (void*)R_RCX, (void*)R_R8, (void*)R_R9, *(void**)(R_RSP + 8), *(void**)(R_RSP + 16), *(void**)(R_RSP + 24), *(void**)(R_RSP + 32)); }
++void pFpiiiiiiippp(x64emu_t *emu, uintptr_t fcn) { pFpiiiiiiippp_t fn = (pFpiiiiiiippp_t)fcn; R_RAX=(uintptr_t)fn((void*)R_RDI, (int32_t)R_RSI, (int32_t)R_RDX, (int32_t)R_RCX, (int32_t)R_R8, (int32_t)R_R9, *(int32_t*)(R_RSP + 8), *(int32_t*)(R_RSP + 16), *(void**)(R_RSP + 24), *(void**)(R_RSP + 32), *(void**)(R_RSP + 40)); }
+ void pFpupppppuuuu(x64emu_t *emu, uintptr_t fcn) { pFpupppppuuuu_t fn = (pFpupppppuuuu_t)fcn; R_RAX=(uintptr_t)fn((void*)R_RDI, (uint32_t)R_RSI, (void*)R_RDX, (void*)R_RCX, (void*)R_R8, (void*)R_R9, *(void**)(R_RSP + 8), *(uint32_t*)(R_RSP + 16), *(uint32_t*)(R_RSP + 24), *(uint32_t*)(R_RSP + 32), *(uint32_t*)(R_RSP + 40)); }
+ void pFpppppppuipp(x64emu_t *emu, uintptr_t fcn) { pFpppppppuipp_t fn = (pFpppppppuipp_t)fcn; R_RAX=(uintptr_t)fn((void*)R_RDI, (void*)R_RSI, (void*)R_RDX, (void*)R_RCX, (void*)R_R8, (void*)R_R9, *(void**)(R_RSP + 8), *(uint32_t*)(R_RSP + 16), *(int32_t*)(R_RSP + 24), *(void**)(R_RSP + 32), *(void**)(R_RSP + 40)); }
+ void pFppppppppppp(x64emu_t *emu, uintptr_t fcn) { pFppppppppppp_t fn = (pFppppppppppp_t)fcn; R_RAX=(uintptr_t)fn((void*)R_RDI, (void*)R_RSI, (void*)R_RDX, (void*)R_RCX, (void*)R_R8, (void*)R_R9, *(void**)(R_RSP + 8), *(void**)(R_RSP + 16), *(void**)(R_RSP + 24), *(void**)(R_RSP + 32), *(void**)(R_RSP + 40)); }
+@@ -9293,6 +9299,7 @@ int isSimpleWrapper(wrapper_t fun) {
+ 	if (fun == &UFpup) return 1;
+ 	if (fun == &UFpUU) return 1;
+ 	if (fun == &UFppi) return 1;
++	if (fun == &UFppp) return 1;
+ 	if (fun == &fFuii) return -1;
+ 	if (fun == &fFupf) return -2;
+ 	if (fun == &fFfff) return -4;
+@@ -11734,6 +11741,7 @@ int isSimpleWrapper(wrapper_t fun) {
+ 	if (fun == &UFpup) return 33;
+ 	if (fun == &UFpUU) return 1;
+ 	if (fun == &UFppi) return 65;
++	if (fun == &UFppp) return 1;
+ 	if (fun == &fFuii) return -113;
+ 	if (fun == &fFupf) return -18;
+ 	if (fun == &fFfff) return -4;
+@@ -14175,6 +14183,7 @@ int isSimpleWrapper(wrapper_t fun) {
+ 	if (fun == &UFpup) return 33;
+ 	if (fun == &UFpUU) return 1;
+ 	if (fun == &UFppi) return 65;
++	if (fun == &UFppp) return 1;
+ 	if (fun == &fFuii) return -113;
+ 	if (fun == &fFupf) return -18;
+ 	if (fun == &fFfff) return -4;
+diff --git a/src/wrapped/generated/wrapper.h b/src/wrapped/generated/wrapper.h
+index c43a34ad1..43dbe2d9b 100644
+--- a/src/wrapped/generated/wrapper.h
++++ b/src/wrapped/generated/wrapper.h
+@@ -817,6 +817,7 @@ void uFbuU(x64emu_t *emu, uintptr_t fnc);
+ void UFpup(x64emu_t *emu, uintptr_t fnc);
+ void UFpUU(x64emu_t *emu, uintptr_t fnc);
+ void UFppi(x64emu_t *emu, uintptr_t fnc);
++void UFppp(x64emu_t *emu, uintptr_t fnc);
+ void UFbCC(x64emu_t *emu, uintptr_t fnc);
+ void UFbCu(x64emu_t *emu, uintptr_t fnc);
+ void UFbCp(x64emu_t *emu, uintptr_t fnc);
+@@ -3788,6 +3789,7 @@ void iFpLpLpLLpp(x64emu_t *emu, uintptr_t fnc);
+ void iFpLpppupup(x64emu_t *emu, uintptr_t fnc);
+ void iFpLppppppp(x64emu_t *emu, uintptr_t fnc);
+ void iFppiiiiiii(x64emu_t *emu, uintptr_t fnc);
++void iFppiipiiip(x64emu_t *emu, uintptr_t fnc);
+ void iFppipiiipi(x64emu_t *emu, uintptr_t fnc);
+ void iFppippippp(x64emu_t *emu, uintptr_t fnc);
+ void iFppuLLpupp(x64emu_t *emu, uintptr_t fnc);
+@@ -4055,6 +4057,7 @@ void pFEpipppppppi(x64emu_t *emu, uintptr_t fnc);
+ void pFEppiiLpppip(x64emu_t *emu, uintptr_t fnc);
+ void pFEppuiipuuii(x64emu_t *emu, uintptr_t fnc);
+ void pFEpppppppppp(x64emu_t *emu, uintptr_t fnc);
++void pFpiiiiiiippp(x64emu_t *emu, uintptr_t fnc);
+ void pFpupppppuuuu(x64emu_t *emu, uintptr_t fnc);
+ void pFpppppppuipp(x64emu_t *emu, uintptr_t fnc);
+ void pFppppppppppp(x64emu_t *emu, uintptr_t fnc);
+diff --git a/src/wrapped/wrappedlibavcodec58.c b/src/wrapped/wrappedlibavcodec62.c
+similarity index 73%
+rename from src/wrapped/wrappedlibavcodec58.c
+rename to src/wrapped/wrappedlibavcodec62.c
+index e7a50e04c..3a3ebd24e 100644
+--- a/src/wrapped/wrappedlibavcodec58.c
++++ b/src/wrapped/wrappedlibavcodec62.c
+@@ -18,9 +18,9 @@
+ #include "emu/x64emu_private.h"
+ #include "myalign.h"
+ 
+-const char* libavcodec58Name = "libavcodec.so.58";
++const char* libavcodec62Name = "libavcodec.so.62";
+ 
+-#define LIBNAME libavcodec58
++#define LIBNAME libavcodec62
+ 
+ //#define ADDED_FUNCTIONS()                   \
+ 
+@@ -35,16 +35,19 @@ GO(2)   \
+ GO(3)   \
+ GO(4)
+ 
+-// will allow wrapped lib if and only if libavutil.so.56 && libavformat.so.58 are also available!
++/* This is not a reliable mechanism on Android to determine if a library is present */
++#ifndef ANDROID
++// will allow wrapped lib if and only if libavutil.so.60 && libavformat.so.62 are also available!
+ #define PRE_INIT \
+     if (BOX64ENV(nogtk)) return -2;                                     \
+     {                                                                   \
+-        void* h = dlopen("libavutil.so.56", RTLD_LAZY | RTLD_GLOBAL);   \
++        void* h = dlopen("libavutil.so.60", RTLD_LAZY | RTLD_GLOBAL);   \
+         if(!h) return -2;                                               \
+         else dlclose(h);                                                \
+-        h = dlopen("libavformat.so.58", RTLD_LAZY | RTLD_GLOBAL);       \
++        h = dlopen("libavformat.so.62", RTLD_LAZY | RTLD_GLOBAL);       \
+         if(!h) return -2;                                               \
+         else dlclose(h);                                                \
+     }
++#endif
+ 
+ #include "wrappedlib_init.h"
+diff --git a/src/wrapped/wrappedlibavcodec58_private.h b/src/wrapped/wrappedlibavcodec62_private.h
+similarity index 100%
+rename from src/wrapped/wrappedlibavcodec58_private.h
+rename to src/wrapped/wrappedlibavcodec62_private.h
+diff --git a/src/wrapped/wrappedlibavformat58.c b/src/wrapped/wrappedlibavformat62.c
+similarity index 83%
+rename from src/wrapped/wrappedlibavformat58.c
+rename to src/wrapped/wrappedlibavformat62.c
+index 8472477a5..61f124ca8 100644
+--- a/src/wrapped/wrappedlibavformat58.c
++++ b/src/wrapped/wrappedlibavformat62.c
+@@ -18,13 +18,13 @@
+ #include "emu/x64emu_private.h"
+ #include "myalign.h"
+ 
+-const char* libavformat58Name = "libavformat.so.58";
++const char* libavformat62Name = "libavformat.so.62";
+ 
+-#define LIBNAME libavformat58
++#define LIBNAME libavformat62
+ 
+ #define ADDED_FUNCTIONS()                   \
+ 
+-#include "generated/wrappedlibavformat58types.h"
++#include "generated/wrappedlibavformat62types.h"
+ 
+ #include "wrappercallback.h"
+ 
+@@ -54,7 +54,7 @@ static void* find_read_packet_Fct(void* fct)
+     #define GO(A) if(my_read_packet_fct_##A == 0) {my_read_packet_fct_##A = (uintptr_t)fct; return my_read_packet_##A; }
+     SUPER()
+     #undef GO
+-    printf_log(LOG_NONE, "Warning, no more slot for libavformat58 read_packet callback\n");
++    printf_log(LOG_NONE, "Warning, no more slot for libavformat62 read_packet callback\n");
+     return NULL;
+ }
+ // write_packet ...
+@@ -76,7 +76,7 @@ static void* find_write_packet_Fct(void* fct)
+     #define GO(A) if(my_write_packet_fct_##A == 0) {my_write_packet_fct_##A = (uintptr_t)fct; return my_write_packet_##A; }
+     SUPER()
+     #undef GO
+-    printf_log(LOG_NONE, "Warning, no more slot for libavformat58 write_packet callback\n");
++    printf_log(LOG_NONE, "Warning, no more slot for libavformat62 write_packet callback\n");
+     return NULL;
+ }
+ // seek ...
+@@ -98,7 +98,7 @@ static void* find_seek_Fct(void* fct)
+     #define GO(A) if(my_seek_fct_##A == 0) {my_seek_fct_##A = (uintptr_t)fct; return my_seek_##A; }
+     SUPER()
+     #undef GO
+-    printf_log(LOG_NONE, "Warning, no more slot for libavformat58 seek callback\n");
++    printf_log(LOG_NONE, "Warning, no more slot for libavformat62 seek callback\n");
+     return NULL;
+ }
+ 
+@@ -110,16 +110,19 @@ EXPORT void* my_avio_alloc_context(x64emu_t* emu, void* buffer, int buffer_size,
+     return my->avio_alloc_context(buffer, buffer_size, write_flag, opaque, find_read_packet_Fct(read_packet), find_write_packet_Fct(write_packet), find_seek_Fct(seek));
+ }
+ 
+-// will allow wrapped lib if and only if libavutil.so.56 && libavcodec.so.58 are also available!
++/* This is not a reliable mechanism on Android to determine if a library is present */
++#ifndef ANDROID
++// will allow wrapped lib if and only if libavutil.so.60 && libavcodec.so.62 are also available!
+ #define PRE_INIT \
+     if (BOX64ENV(nogtk)) return -2;                                     \
+     {                                                                   \
+-        void* h = dlopen("libavutil.so.56", RTLD_LAZY | RTLD_GLOBAL);   \
++        void* h = dlopen("libavutil.so.60", RTLD_LAZY | RTLD_GLOBAL);   \
+         if(!h) return -2;                                               \
+         else dlclose(h);                                                \
+-        h = dlopen("libavcodec.so.58", RTLD_LAZY | RTLD_GLOBAL);        \
++        h = dlopen("libavcodec.so.62", RTLD_LAZY | RTLD_GLOBAL);        \
+         if(!h) return -2;                                               \
+         else dlclose(h);                                                \
+     }
++#endif
+ 
+ #include "wrappedlib_init.h"
+diff --git a/src/wrapped/wrappedlibavformat58_private.h b/src/wrapped/wrappedlibavformat62_private.h
+similarity index 98%
+rename from src/wrapped/wrappedlibavformat58_private.h
+rename to src/wrapped/wrappedlibavformat62_private.h
+index 009d94d13..69c884728 100644
+--- a/src/wrapped/wrappedlibavformat58_private.h
++++ b/src/wrapped/wrappedlibavformat62_private.h
+@@ -19,7 +19,7 @@ GO(av_find_input_format, pFp)   // return AVInputFormat* wich might need wrappin
+ //GOM(av_find_program_from_stream, pFEppi)
+ //GOM(av_fmt_ctx_get_duration_estimation_method, uFEp)
+ GO(avformat_alloc_context, pFv) // return AVFormatContext* wich might needs some wrapping?
+-//GOM(avformat_alloc_output_context2, iFEpppp)
++GO(avformat_alloc_output_context2, iFpppp)
+ GO(avformat_close_input, vFp)
+ GO(avformat_configuration, pFv)
+ DATA(av_format_ffversion, 8) // Warning: failed to confirm
+@@ -57,7 +57,7 @@ GO(av_get_frame_filename2, iFpipii)
+ //GOM(av_get_packet, iFEppi)
+ //GOM(av_guess_codec, uFEppppi)
+ //GOM(av_guess_format, pFEppp)
+-//GOM(av_guess_frame_rate, UFEppp)
++GO(av_guess_frame_rate, UFppp)
+ //GOM(av_guess_sample_aspect_ratio, UFEppp)
+ GO(av_hex_dump, vFSpi)
+ GO(av_hex_dump_log, vFpipi)
+diff --git a/src/wrapped/wrappedlibavutil56.c b/src/wrapped/wrappedlibavutil60.c
+similarity index 91%
+rename from src/wrapped/wrappedlibavutil56.c
+rename to src/wrapped/wrappedlibavutil60.c
+index 7eb5e4601..2fb150208 100644
+--- a/src/wrapped/wrappedlibavutil56.c
++++ b/src/wrapped/wrappedlibavutil60.c
+@@ -20,16 +20,16 @@
+ #include "emu/x64emu_private.h"
+ #include "myalign.h"
+ 
+-const char* libavutil56Name = "libavutil.so.56";
++const char* libavutil60Name = "libavutil.so.60";
+ 
+-#define LIBNAME libavutil56
++#define LIBNAME libavutil60
+ 
+ #define ADDED_FUNCTIONS()                   \
+     GO(av_malloc, pFL_t)                    \
+     GO(av_mallocz, pFL_t)                   \
+     GO(av_realloc, pFpL_t)                  \
+ 
+-#include "generated/wrappedlibavutil56types.h"
++#include "generated/wrappedlibavutil60types.h"
+ 
+ #include "wrappercallback.h"
+ 
+@@ -48,7 +48,7 @@ static void my_log_callback_##A(void* a, int b, void* c, va_list d)     \
+     x64_va_list_t null_va = {0};                                        \
+     char* p = NULL;                                                     \
+     (void)!vasprintf(&p, c, d);                                         \
+-    RunFunctionFmt(my_log_callback_fct_##A, "pipp", a, b, d, null_va);  \
++    RunFunctionFmt(my_log_callback_fct_##A, "pipp", a, b, p, null_va);  \
+     free(p);                                                            \
+ }
+ SUPER()
+@@ -63,7 +63,7 @@ static void* find_log_callback_Fct(void* fct)
+     #define GO(A) if(my_log_callback_fct_##A == 0) {my_log_callback_fct_##A = (uintptr_t)fct; return my_log_callback_##A; }
+     SUPER()
+     #undef GO
+-    printf_log(LOG_NONE, "Warning, no more slot for libavutil56 log_callback callback\n");
++    printf_log(LOG_NONE, "Warning, no more slot for libavutil60 log_callback callback\n");
+     return NULL;
+ }
+ // alloc ...
+@@ -85,7 +85,7 @@ static void* find_alloc_Fct(void* fct)
+     #define GO(A) if(my_alloc_fct_##A == 0) {my_alloc_fct_##A = (uintptr_t)fct; return my_alloc_##A; }
+     SUPER()
+     #undef GO
+-    printf_log(LOG_NONE, "Warning, no more slot for libavutil56 alloc callback\n");
++    printf_log(LOG_NONE, "Warning, no more slot for libavutil60 alloc callback\n");
+     return NULL;
+ }
+ // func1 ...
+@@ -107,7 +107,7 @@ static void* find_func1_Fct(void* fct)
+     #define GO(A) if(my_func1_fct_##A == 0) {my_func1_fct_##A = (uintptr_t)fct; return my_func1_##A; }
+     SUPER()
+     #undef GO
+-    printf_log(LOG_NONE, "Warning, no more slot for libavutil56 func1 callback\n");
++    printf_log(LOG_NONE, "Warning, no more slot for libavutil60 func1 callback\n");
+     return NULL;
+ }
+ // func2 ...
+@@ -129,7 +129,7 @@ static void* find_func2_Fct(void* fct)
+     #define GO(A) if(my_func2_fct_##A == 0) {my_func2_fct_##A = (uintptr_t)fct; return my_func2_##A; }
+     SUPER()
+     #undef GO
+-    printf_log(LOG_NONE, "Warning, no more slot for libavutil56 func2 callback\n");
++    printf_log(LOG_NONE, "Warning, no more slot for libavutil60 func2 callback\n");
+     return NULL;
+ }
+ // worker ...
+@@ -151,7 +151,7 @@ static void* find_worker_Fct(void* fct)
+     #define GO(A) if(my_worker_fct_##A == 0) {my_worker_fct_##A = (uintptr_t)fct; return my_worker_##A; }
+     SUPER()
+     #undef GO
+-    printf_log(LOG_NONE, "Warning, no more slot for libavutil56 worker callback\n");
++    printf_log(LOG_NONE, "Warning, no more slot for libavutil60 worker callback\n");
+     return NULL;
+ }
+ // main ...
+@@ -173,7 +173,7 @@ static void* find_main_Fct(void* fct)
+     #define GO(A) if(my_main_fct_##A == 0) {my_main_fct_##A = (uintptr_t)fct; return my_main_##A; }
+     SUPER()
+     #undef GO
+-    printf_log(LOG_NONE, "Warning, no more slot for libavutil56 main callback\n");
++    printf_log(LOG_NONE, "Warning, no more slot for libavutil60 main callback\n");
+     return NULL;
+ }
+ // free ...
+@@ -195,7 +195,7 @@ static void* find_free_Fct(void* fct)
+     #define GO(A) if(my_free_fct_##A == 0) {my_free_fct_##A = (uintptr_t)fct; return my_free_##A; }
+     SUPER()
+     #undef GO
+-    printf_log(LOG_NONE, "Warning, no more slot for libavutil56 free callback\n");
++    printf_log(LOG_NONE, "Warning, no more slot for libavutil60 free callback\n");
+     return NULL;
+ }
+ 
+@@ -309,16 +309,19 @@ EXPORT void* my_av_buffer_create(x64emu_t* emu, void* data, int size, void* f, v
+     return my->av_buffer_create(data, size, find_free_Fct(f), opaque, flags);
+ }
+ 
+-// will allow wrapped lib if and only if libavformat.so.58 && libavcodec.so.58 are also available!
++/* This is not a reliable mechanism on Android to determine if a library is present */
++#ifndef ANDROID
++// will allow wrapped lib if and only if libavformat.so.62 && libavcodec.so.62 are also available!
+ #define PRE_INIT \
+     if (BOX64ENV(nogtk)) return -2;                                     \
+     {                                                                   \
+-        void* h = dlopen("libavformat.so.58", RTLD_LAZY | RTLD_GLOBAL); \
++        void* h = dlopen("libavformat.so.62", RTLD_LAZY | RTLD_GLOBAL); \
+         if(!h) return -2;                                               \
+         else dlclose(h);                                                \
+-        h = dlopen("libavcodec.so.58", RTLD_LAZY | RTLD_GLOBAL);        \
++        h = dlopen("libavcodec.so.62", RTLD_LAZY | RTLD_GLOBAL);        \
+         if(!h) return -2;                                               \
+         else dlclose(h);                                                \
+     }
++#endif
+ 
+ #include "wrappedlib_init.h"
+diff --git a/src/wrapped/wrappedlibavutil56_private.h b/src/wrapped/wrappedlibavutil60_private.h
+similarity index 99%
+rename from src/wrapped/wrappedlibavutil56_private.h
+rename to src/wrapped/wrappedlibavutil60_private.h
+index d71afee5f..84042fe51 100644
+--- a/src/wrapped/wrappedlibavutil56_private.h
++++ b/src/wrapped/wrappedlibavutil60_private.h
+@@ -82,6 +82,10 @@ GO(av_cast5_crypt, vFpppii)
+ GO(av_cast5_crypt2, vFpppipi)
+ GO(av_cast5_init, iFppi)
+ DATA(av_cast5_size, 4)
++GO(av_channel_layout_default, vFpi)
++GO(av_channel_layout_check, iFp)
++GO(av_channel_layout_copy, iFpp)
++GO(av_channel_layout_uninit, vFp)
+ //GO(av_channel_layout_extract_channel, 
+ GO(av_chroma_location_from_name, iFp)
+ GO(av_chroma_location_name, pFu)
+diff --git a/src/wrapped/wrappedlibswresample6.c b/src/wrapped/wrappedlibswresample6.c
+new file mode 100644
+index 000000000..4e138dda2
+--- /dev/null
++++ b/src/wrapped/wrappedlibswresample6.c
+@@ -0,0 +1,20 @@
++// SPDX-License-Identifier: MIT
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE
++#endif
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <dlfcn.h>
++
++#include "wrappedlibs.h"
++
++#include "wrapper.h"
++#include "bridge.h"
++#include "librarian/library_private.h"
++#include "x64emu.h"
++
++const char* libswresample6Name = "libswresample.so.6";
++#define LIBNAME libswresample6
++
++#include "wrappedlib_init.h"
+diff --git a/src/wrapped/wrappedlibswresample6_private.h b/src/wrapped/wrappedlibswresample6_private.h
+new file mode 100644
+index 000000000..a57a7d56d
+--- /dev/null
++++ b/src/wrapped/wrappedlibswresample6_private.h
+@@ -0,0 +1,9 @@
++#if !(defined(GO) && defined(GOM) && defined(GO2) && defined(DATA))
++#error Meh....
++#endif
++
++GO(swr_alloc_set_opts2, iFppiipiiip)
++GO(swr_init, iFp)
++GO(swr_free, vFp)
++GO(swr_get_out_samples, iFpi)
++GO(swr_convert, iFppipi)
+diff --git a/src/wrapped/wrappedlibswscale9.c b/src/wrapped/wrappedlibswscale9.c
+new file mode 100644
+index 000000000..3df96760c
+--- /dev/null
++++ b/src/wrapped/wrappedlibswscale9.c
+@@ -0,0 +1,20 @@
++// SPDX-License-Identifier: MIT
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE
++#endif
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <dlfcn.h>
++
++#include "wrappedlibs.h"
++
++#include "wrapper.h"
++#include "bridge.h"
++#include "librarian/library_private.h"
++#include "x64emu.h"
++
++const char* libswscale9Name = "libswscale.so.9";
++#define LIBNAME libswscale9
++
++#include "wrappedlib_init.h"
+diff --git a/src/wrapped/wrappedlibswscale9_private.h b/src/wrapped/wrappedlibswscale9_private.h
+new file mode 100644
+index 000000000..f6989765a
+--- /dev/null
++++ b/src/wrapped/wrappedlibswscale9_private.h
+@@ -0,0 +1,7 @@
++#if !(defined(GO) && defined(GOM) && defined(GO2) && defined(DATA))
++#error Meh....
++#endif
++
++GO(sws_getCachedContext, pFpiiiiiiippp)
++GO(sws_scale, iFpppiipp)
++GO(sws_freeContext, vFp)
