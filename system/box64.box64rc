@@ -147,6 +147,12 @@ BOX64_DYNAREC_DIRTY=1
 # Why did you modify these libraries, Valve?
 BOX64_EMULATED_LIBS=libfontconfig.so.1:libpangoft2-1.0.so.0:libpango-1.0.so.0
 
+[cs2]
+BOX64_ARCH=arm64
+# Why did you modify these libraries, Valve?
+BOX64_EMULATED_LIBS=libfontconfig.so.1:libpangoft2-1.0.so.0:libpango-1.0.so.0
+BOX64_DYNAREC_STRONGMEM=1
+
 [dota2]
 BOX64_EMULATED_LIBS=libfontconfig.so.1:libpangoft2-1.0.so.0:libpango-1.0.so.0
 BOX64_DYNAREC_STRONGMEM=1
@@ -170,9 +176,6 @@ BOX64_ENV1=BOX64_LD_PRELOAD=libXi.so.6
 
 [dontstarve_steam_x64]
 BOX64_EMULATED_LIBS=libSDL2-2.0.so.0
-
-[dota2]
-BOX64_DYNAREC_STRONGMEM=1
 
 [DXHRDC.exe]
 BOX64_DYNAREC_BIGBLOCK=3
@@ -599,6 +602,9 @@ BOX64_SSE_FLUSHTO0=1
 [DaveTheDiver.exe]
 BOX64_DYNAREC_SAFEFLAGS=1
 
+[deadlock.exe]
+BOX64_DYNAREC_STRONGMEM=1
+
 [Deliver At All Costs.exe]
 BOX64_DYNAREC_SAFEFLAGS=0
 BOX64_DYNAREC_BIGBLOCK=3
@@ -920,6 +926,10 @@ BOX64_DYNAREC_CALLRET=1
 BOX64_MAXCPU=8
 BOX64_DYNAREC_DIRTY=1
 
+[NTEGame.exe]
+# this is for Neverness to Everness launcher, not game
+BOX64_DYNAREC_SAFEFLAGS=2
+
 [ActivationUI.exe]
 BOX64_DYNAREC_SAFEFLAGS=2
 BOX64_DYNAREC_STRONGMEM=1
@@ -981,6 +991,10 @@ BOX64_DYNAREC_DIRTY=1
 BOX64_DYNAREC_SAFEFLAGS=2
 BOX64_DYNAREC_STRONGMEM=1
 BOX64_DYNAREC_DIRTY=1
+
+[launcher_main.exe]
+# Wuthering Waves launcher
+BOX64_DYNAREC_DIRTY=2
 
 [LauncherPatcher.exe]
 BOX64_DYNAREC_STRONGMEM=1

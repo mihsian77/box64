@@ -284,6 +284,8 @@ x64emu_t* thread_get_emu(void)
 	if(!et) {
 		// this should not happens. So if it happens, use a small stack
 		int stacksize = 256*1024;
+		if (my_context && my_context->no_main_elf && my_context->stacksz > 256 * 1024)
+			stacksize = my_context->stacksz;
 		void* stack = NULL;
 		if(box64_is32bits)
 			stack = mmap(NULL, stacksize, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS|MAP_32BIT, -1, 0);
@@ -291,6 +293,12 @@ x64emu_t* thread_get_emu(void)
             stack = InternalMmap(NULL, stacksize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_GROWSDOWN, -1, 0);
 		if(stack!=MAP_FAILED && !box64_quit)	// to avoid marking memory when box64 is quitting
 			setProtection_stack((uintptr_t)stack, stacksize, PROT_READ|PROT_WRITE);
+		sigset_t sigs;
+		sigemptyset(&sigs);
+		sigaddset(&sigs, SIGSEGV);
+		sigaddset(&sigs, SIGBUS);
+		sigaddset(&sigs, SIGILL);
+		pthread_sigmask(SIG_UNBLOCK, &sigs, NULL);
 		x64emu_t *emu = NewX64Emu(my_context, my_context->exit_bridge, (uintptr_t)stack, stacksize, 1);
 		SetupX64Emu(emu, NULL);
 		refreshTLSData(emu);
