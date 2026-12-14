@@ -720,6 +720,15 @@ void Free1Library(library_t **the_lib, x64emu_t* emu)
     // remove from the dlopen collection
     if(lib->dlopen)
         RemoveDlopen(the_lib, lib->dlopen);
+    // and from the linkmap, as l_name points to lib->path (or a native name) that is gone now
+    if(my_context) {
+        #ifdef BOX32
+        if(box64_is32bits)
+            removeLinkMapLib32(lib);
+        else
+        #endif
+            removeLinkMapLib(lib);
+    }
     initDummyLib(lib);
     //box_free(lib);
     if(*the_lib == lib)
@@ -1146,6 +1155,16 @@ int GetNeededLibsN(library_t* lib) {
     }
     return 0;
 }
+
+int GetNeededLibsInitN(library_t* lib)
+{
+    switch (lib->type) {
+        case LIB_WRAPPED: return lib->w.needed?lib->w.needed->init_size:0;
+        case LIB_EMULATED: return lib->e.elf->needed?lib->e.elf->needed->init_size:0;
+    }
+    return 0;
+}
+
 library_t* GetNeededLib(library_t* lib, int idx)
 {
     switch (lib->type) {
@@ -1237,6 +1256,11 @@ void removeLinkMapLib32(library_t* lib)
         ((linkmap32_t*)from_ptrv(lm->l_next))->l_prev = lm->l_prev;
     if(lm->l_prev)
         ((linkmap32_t*)from_ptrv(lm->l_prev))->l_next = lm->l_next;
+    if(my_context->linkmap32 == lm) {
+        my_context->linkmap32 = (linkmap32_t*)from_ptrv(lm->l_next);
+        if(my_context->r_debug32)
+            getMainRDebug32();
+    }
     actual_free(lm);
 }
 
@@ -1313,6 +1337,11 @@ void removeLinkMapLib(library_t* lib)
         lm->l_next->l_prev = lm->l_prev;
     if(lm->l_prev)
         lm->l_prev->l_next = lm->l_next;
+    if(my_context->linkmap == lm) {
+        my_context->linkmap = lm->l_next;
+        if(my_context->r_debug)
+            getMainRDebug();
+    }
     actual_free(lm);
 }
 

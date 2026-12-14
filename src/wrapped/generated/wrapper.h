@@ -2814,6 +2814,7 @@ void iFpSipip(x64emu_t *emu, uintptr_t fnc);
 void iFSpIppp(x64emu_t *emu, uintptr_t fnc);
 void iFSpppuu(x64emu_t *emu, uintptr_t fnc);
 void IFppuuuW(x64emu_t *emu, uintptr_t fnc);
+void CFllllpp(x64emu_t *emu, uintptr_t fnc);
 void uFEiippp(x64emu_t *emu, uintptr_t fnc);
 void uFEiuppp(x64emu_t *emu, uintptr_t fnc);
 void uFEpippi(x64emu_t *emu, uintptr_t fnc);
