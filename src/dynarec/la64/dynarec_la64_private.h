@@ -95,6 +95,9 @@ typedef enum flagcache_s {
 
 typedef struct callret_s callret_t;
 
+#define XMMOFF(a)   (offsetof(x64emu_t, ymm256) + (a) * sizeof(avx_regs_t) + offsetof(avx_regs_t, r.lo))
+#define YMMOFF(a)   (offsetof(x64emu_t, ymm256) + (a) * sizeof(avx_regs_t) + offsetof(avx_regs_t, r.hi))
+
 #define RSP_CLASS_BARRIER 0
 #define RSP_CLASS_PUSH    1
 #define RSP_CLASS_POP     2
@@ -113,9 +116,9 @@ typedef struct vector_liveness_s {
     vector_upper_t use;
     vector_upper_t def;
     vector_upper_t live;
+    vector_upper_t zero;
+    vector_upper_t pending;
     uint16_t xmm_tracked;
-    uint16_t ymm_zero;
-    uint16_t ymm_pending;
     uint8_t xmm_copy_src;
     uint8_t xmm_copy_dst;
 } vector_liveness_t;

@@ -1488,6 +1488,7 @@
 #() iEEpipV -> iEEpipV
 #() iFEpuip -> iFEpuip
 #() iFEpupu -> iFEpupu
+#() iFEpupp -> iFEpupp
 #() iEEpLpp -> iEEpLpp
 #() iFEpLpp -> iFEpLpp
 #() iEEpLpV -> iEEpLpV
@@ -1764,6 +1765,7 @@
 #() iEEiippi -> iEEiippi
 #() iEEiLLLL -> iEEiLLLL
 #() iEEipiup -> iEEipiup
+#() iFEipipu -> iFEipipu
 #() iEEippup -> iEEippup
 #() iEEuppLp -> iEEuppLp
 #() iEEpiipi -> iEEpiipi
@@ -2706,6 +2708,8 @@ wrappedlibc:
 - iEpipp:
 - iEpipV:
 - iEpuiL:
+- iFpupp:
+  - __ppoll64
 - iEpLpp:
 - iEpLpV:
 - iEppii:
@@ -2730,6 +2734,8 @@ wrappedlibc:
   - prctl
 - iEipiup:
   - statx
+- iFipipu:
+  - renameat2
 - iEippup:
   - getprotobynumber_r
 - iEipppp:
@@ -3111,6 +3117,10 @@ wrappedlibpthread:
   - __pthread_mutex_trylock
   - __pthread_mutex_unlock
   - __pthread_mutexattr_init
+  - __pthread_rwlock_destroy
+  - __pthread_rwlock_rdlock
+  - __pthread_rwlock_unlock
+  - __pthread_rwlock_wrlock
   - pthread_attr_destroy
   - pthread_attr_init
   - pthread_cond_broadcast
@@ -3125,6 +3135,9 @@ wrappedlibpthread:
   - pthread_mutex_unlock
   - pthread_mutexattr_init
   - pthread_rwlock_destroy
+  - pthread_rwlock_rdlock
+  - pthread_rwlock_tryrdlock
+  - pthread_rwlock_trywrlock
   - pthread_rwlock_unlock
   - pthread_rwlock_wrlock
   - sem_close
