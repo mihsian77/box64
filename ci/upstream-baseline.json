@@ -1,8 +1,8 @@
 {
   "repo": "ptitSeb/box64",
   "branch": "main",
-  "sha": "fff73feb39486e7098ee8c4f292c1a0e5476c93f",
-  "bionic_base": "fff73feb3",
-  "wow64_base": "fff73feb3",
-  "updated": "2026-12-09"
+  "sha": "860de4ad24be101b1870a272bca6b0bb662d15bb",
+  "bionic_base": "860de4ad2",
+  "wow64_base": "860de4ad2",
+  "updated": "2026-12-18"
 }
