@@ -1,0 +1,311 @@
+name: upstream-canary
+
+on:
+  schedule:
+    # 每天 UTC 02:30（北京时间 10:30），排在 upstream-watch 之后。
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Ignore baseline/cache and run canary now"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: upstream-canary-box64
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+      upstream_sha: ${{ steps.check.outputs.upstream_sha }}
+      short: ${{ steps.check.outputs.short }}
+      state_key: ${{ steps.check.outputs.state_key }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check upstream against baseline
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ github.event.inputs.force || 'false' }}
+        run: |
+          set -euo pipefail
+          BASE=$(python3 -c "import json;print(json.load(open('ci/upstream-baseline.json'))['sha'])")
+          UP=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/ptitSeb/box64/commits/main \
+            | python3 -c "import sys,json;print(json.load(sys.stdin)['sha'])")
+          echo "baseline=$BASE upstream=$UP force=$FORCE"
+          if [ "$UP" = "$BASE" ] && [ "$FORCE" != "true" ]; then
+            echo "上游与基线一致，跳过"
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          SHORT=${UP:0:9}
+          KEY="$UP"
+          if [ "$FORCE" = "true" ]; then KEY="${UP}-force-${GITHUB_RUN_ID}"; fi
+          {
+            echo "should_run=true"
+            echo "upstream_sha=$UP"
+            echo "short=$SHORT"
+            echo "state_key=$KEY"
+          } >> "$GITHUB_OUTPUT"
+
+  bionic:
+    needs: prepare
+    if: needs.prepare.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: .canary-marker
+          key: canary-box64-bionic-${{ needs.prepare.outputs.state_key }}
+          lookup-only: true
+
+      - uses: actions/checkout@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          ref: bionic
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Test merge upstream main
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          UPSTREAM_SHA: ${{ needs.prepare.outputs.upstream_sha }}
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/ptitSeb/box64.git 2>/dev/null || true
+          git fetch --no-tags upstream main
+          git cat-file -e "${UPSTREAM_SHA}^{commit}"
+          if ! git merge --no-edit --no-ff "${UPSTREAM_SHA}"; then
+            git diff --name-only --diff-filter=U > canary-conflict.txt || true
+            echo "合并冲突文件："
+            cat canary-conflict.txt || true
+            exit 1
+          fi
+          git submodule update --init --recursive
+
+      - name: Resolve NDK
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          NDK_DIR="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            echo "no preinstalled NDK at expected path"
+            ls /usr/local/lib/android/sdk/ndk 2>/dev/null || true
+            exit 1
+          fi
+          echo "NDK_DIR=$NDK_DIR" >> "$GITHUB_ENV"
+          grep -E 'Pkg.Revision' "$NDK_DIR/source.properties" || true
+
+      - name: Configure
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          NDKC="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang"
+          test -x "$NDKC" || { echo "clang not found: $NDKC"; exit 1; }
+          mkdir -p build && cd build
+          cmake .. -DANDROID=1 -DARM_DYNAREC=ON -DBAD_SIGNAL=1 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$NDKC"
+
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cd build && make -j"$(nproc)"
+
+      - name: Verify dynarec and BAD_SIGNAL
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          test -f build/box64 || { echo "box64 not produced"; exit 1; }
+          if ! strings build/box64 | grep -q 'dynarec64_00'; then
+            echo "dynarec not compiled in - ARM_DYNAREC did not take effect"
+            exit 1
+          fi
+          if ! grep -qE 'BAD_SIGNAL:BOOL=(ON|1|TRUE)' build/CMakeCache.txt; then
+            echo "BAD_SIGNAL did not take effect - configure flag missing?"
+            exit 1
+          fi
+          ls -l build/box64
+
+      - uses: actions/upload-artifact@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          name: canary-box64-bionic-${{ needs.prepare.outputs.short }}
+          path: build/box64
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: conflict-bionic-${{ needs.prepare.outputs.short }}
+          path: canary-conflict.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Write canary marker
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          UPSTREAM_SHA: ${{ needs.prepare.outputs.upstream_sha }}
+        run: printf '%s\n' "$UPSTREAM_SHA" > .canary-marker
+
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: .canary-marker
+          key: canary-box64-bionic-${{ needs.prepare.outputs.state_key }}
+
+  wow64:
+    needs: prepare
+    if: needs.prepare.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: .canary-marker
+          key: canary-box64-wow64-${{ needs.prepare.outputs.state_key }}
+          lookup-only: true
+
+      - uses: actions/checkout@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          ref: wow64
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Test merge upstream main
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          UPSTREAM_SHA: ${{ needs.prepare.outputs.upstream_sha }}
+        run: |
+          set -euo pipefail
+          git remote add upstream https://github.com/ptitSeb/box64.git 2>/dev/null || true
+          git fetch --no-tags upstream main
+          git cat-file -e "${UPSTREAM_SHA}^{commit}"
+          if ! git merge --no-edit --no-ff "${UPSTREAM_SHA}"; then
+            git diff --name-only --diff-filter=U > canary-conflict.txt || true
+            echo "合并冲突文件："
+            cat canary-conflict.txt || true
+            exit 1
+          fi
+          git submodule update --init --recursive
+
+      - name: Resolve llvm-mingw
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          TAG=20261202
+          PKG="llvm-mingw-${TAG}-ucrt-ubuntu-22.04-x86_64.tar.xz"
+          URL="https://github.com/mstorsjo/llvm-mingw/releases/download/${TAG}/${PKG}"
+          mkdir -p /opt/llvm-mingw
+          curl -fL "$URL" -o /tmp/llvm-mingw.tar.xz
+          tar -xJf /tmp/llvm-mingw.tar.xz -C /opt/llvm-mingw --strip-components=1
+          echo "/opt/llvm-mingw/bin" >> "$GITHUB_PATH"
+          /opt/llvm-mingw/bin/aarch64-w64-mingw32-clang --version
+
+      - name: Configure
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p build && cd build
+          cmake .. \
+            -DWOW64=1 \
+            -DARM_DYNAREC=ON \
+            -DNOBOX64=1 \
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cd build && make -j"$(nproc)" wowbox64
+
+      - name: Verify wowbox64.dll
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          DLL="build/wowbox64-prefix/src/wowbox64-build/wowbox64.dll"
+          test -f "$DLL" || { echo "wowbox64.dll not produced"; exit 1; }
+          file -b "$DLL" | grep -qiE "PE32+.*(ARM64|Aarch64)" \
+            || { echo "not an aarch64 PE DLL: $(file -b "$DLL")"; exit 1; }
+          strings "$DLL" | grep -q 'dynarec64_000' \
+            || { echo "dynarec not compiled in"; exit 1; }
+          strings "$DLL" | grep -q 'BTCpuResetToConsistentState' \
+            || { echo "custom reset routine missing"; exit 1; }
+          ls -l "$DLL"
+
+      - uses: actions/upload-artifact@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          name: canary-box64-wow64-${{ needs.prepare.outputs.short }}
+          path: build/wowbox64-prefix/src/wowbox64-build/wowbox64.dll
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: conflict-wow64-${{ needs.prepare.outputs.short }}
+          path: canary-conflict.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Write canary marker
+        if: steps.cache.outputs.cache-hit != 'true'
+        env:
+          UPSTREAM_SHA: ${{ needs.prepare.outputs.upstream_sha }}
+        run: printf '%s\n' "$UPSTREAM_SHA" > .canary-marker
+
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: .canary-marker
+          key: canary-box64-wow64-${{ needs.prepare.outputs.state_key }}
+
+  report:
+    needs: [prepare, bionic, wow64]
+    if: always() && needs.prepare.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        if: needs.bionic.result != 'success' || needs.wow64.result != 'success'
+        continue-on-error: true
+        with:
+          pattern: conflict-*
+          path: conflicts
+
+      - name: Open, update or close canary issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UP_SHORT: ${{ needs.prepare.outputs.short }}
+          BIONIC_RESULT: ${{ needs.bionic.result }}
+          WOW64_RESULT: ${{ needs.wow64.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          SEARCH="canary box64 ${UP_SHORT} in:title"
+          NUM=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "$SEARCH" --json number --jq '.[0].number // empty')
+          if [ "$BIONIC_RESULT" != "success" ] || [ "$WOW64_RESULT" != "success" ]; then
+            {
+              echo "上游 \`ptitSeb/box64\` 的 \`${UP_SHORT}\` 试合并构建未通过。"
+              echo
+              echo "- bionic: \`${BIONIC_RESULT}\`"
+              echo "- wow64: \`${WOW64_RESULT}\`"
+              echo "- Run: ${RUN_URL}"
+              echo
+              echo "冲突文件："
+              if [ -d conflicts ] && find conflicts -type f | grep -q .; then
+                find conflicts -type f -print -exec sed 's/^/  /' {} \;
+              else
+                echo "无冲突文件（构建或校验失败，请查看 run 日志）"
+              fi
+            } > /tmp/canary-issue.md
+            TITLE="canary: box64 试合并 ${UP_SHORT} 失败"
+            if [ -n "$NUM" ]; then
+              gh issue edit "$NUM" --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file /tmp/canary-issue.md
+            else
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file /tmp/canary-issue.md
+            fi
+          elif [ -n "$NUM" ]; then
+            gh issue comment "$NUM" --repo "$GITHUB_REPOSITORY" --body "后续 canary 已通过：${RUN_URL}"
+            gh issue close "$NUM" --repo "$GITHUB_REPOSITORY"
+          fi
