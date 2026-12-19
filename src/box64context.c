@@ -480,10 +480,15 @@ int AddElfHeader(box64context_t* ctx, elfheader_t* head) {
     while(idx<ctx->elfsize && ctx->elfs[idx]) idx++;
     if(idx == ctx->elfsize) {
         if(idx==ctx->elfcap) {
-            // resize...
+            // ctx->elfs is read without mutex_tls in hot paths (e.g. GetTLSPointer). Realloc
+            // in place could move the array and free the old block while a reader is still
+            // indexing it. Build a new array, publish it atomically, and leak the old block
+            // instead of freeing it, so stale readers keep seeing valid memory.
+            elfheader_t** newelfs = (elfheader_t**)box_calloc(ctx->elfcap + 16, sizeof(elfheader_t*));
+            if(ctx->elfs && ctx->elfcap)
+                memcpy(newelfs, ctx->elfs, sizeof(elfheader_t*) * ctx->elfcap);
             ctx->elfcap += 16;
-            ctx->elfs = (elfheader_t**)box_realloc(ctx->elfs, sizeof(elfheader_t*) * ctx->elfcap);
-            memset(ctx->elfs + ctx->elfsize, 0, (ctx->elfcap - ctx->elfsize) * sizeof(elfheader_t*));
+            __atomic_store_n(&ctx->elfs, newelfs, __ATOMIC_RELEASE);
         }
         ctx->elfs[idx] = head;
         ctx->elfsize++;
