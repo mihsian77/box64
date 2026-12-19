@@ -21,7 +21,8 @@ jobs:
         run: |
           set -e
           BASE=$(python3 -c "import json;print(json.load(open('ci/upstream-baseline.json'))['sha'])")
-          UP=$(curl -fsSL https://api.github.com/repos/ptitSeb/box64/commits/main \
+          UP=$(curl -fsSL -H "Authorization: Bearer ${GH_TOKEN}" \
+            https://api.github.com/repos/ptitSeb/box64/commits/main \
             | python3 -c "import sys,json;print(json.load(sys.stdin)['sha'])")
           echo "baseline=$BASE"
           echo "upstream=$UP"
