@@ -13,6 +13,7 @@
 #include "os.h"
 #include "custommem.h"
 #include "dynablock.h"
+#include "dynarec/arm64/dynarec_arm64_arch.h"
 #include "env.h"
 #include "emu/x64emu_private.h"
 #include "emu/x87emu_private.h"
@@ -23,11 +24,14 @@
 #include "box64cpu_util.h"
 #include "build_info.h"
 #include "freq.h"
+#include "hbreak.h"
 #include "rbtree.h"
 #include "wine/compiler.h"
 #include "wine/debug.h"
 #include "hostext.h"
 #include "sysinfo.h"
+
+void adjustregs(x64emu_t* emu, void* pc);
 
 uintptr_t box64_pagesize = 4096;
 
@@ -52,12 +56,16 @@ static uint32_t x86emu_parity_tab[8] = {
     0x69969669,
 };
 
+NTSYSAPI BOOLEAN WINAPI RtlIsCurrentThread(HANDLE thread);
+
 #ifdef WOA
 static UINT16* bopcode;
 static NTSTATUS (WINAPI* wow64_system_service)(UINT, UINT*);
 static void (WINAPI* wow64_process_pending_work)(void);
 static NTSTATUS (WINAPI* wow64_raise_exception)(int, EXCEPTION_RECORD*);
 #else
+NTSTATUS WINAPI Wow64RaiseException(int code, EXCEPTION_RECORD* record);
+
 static UINT16 DECLSPEC_ALIGN(4096) bopcode[4096 / sizeof(UINT16)];
 static UINT16 DECLSPEC_ALIGN(4096) unxcode[4096 / sizeof(UINT16)];
 
@@ -129,6 +137,8 @@ void fpu_to_box(WOW64_CONTEXT* ctx, x64emu_t* emu)
     emu->mxcsr.x32 = fpu->MxCsr;
     emu->cw.x16 = fpu->ControlWord;
     emu->sw.x16 = fpu->StatusWord;
+    if (BOX64ENV(x87fip))
+    emu->fpu_ip = fpu->ErrorOffset;
 
     LD2D(&ctx->FloatSave.RegisterArea[0], &emu->x87[0]);
     LD2D(&ctx->FloatSave.RegisterArea[10], &emu->x87[1]);
@@ -148,6 +158,10 @@ void box_to_fpu(WOW64_CONTEXT* ctx, x64emu_t* emu)
     fpu->MxCsr = emu->mxcsr.x32;
     fpu->ControlWord = emu->cw.x16;
     fpu->StatusWord = emu->sw.x16;
+    if (BOX64ENV(x87fip)) {
+    fpu->ErrorOffset = emu->fpu_ip;
+    ctx->FloatSave.ErrorOffset = emu->fpu_ip;
+    }
 
     D2LD(&emu->x87[0], &ctx->FloatSave.RegisterArea[0]);
     D2LD(&emu->x87[1], &ctx->FloatSave.RegisterArea[10]);
@@ -389,6 +403,13 @@ NTSTATUS WINAPI BTCpuProcessInit(void)
     return STATUS_SUCCESS;
 }
 
+static void load_debug_registers(x64emu_t* emu, const WOW64_CONTEXT* ctx)
+{
+    const uint64_t dr[8] = {ctx->Dr0, ctx->Dr1, ctx->Dr2, ctx->Dr3, 0, 0, ctx->Dr6, ctx->Dr7};
+    setDebugRegisters(emu, dr);
+    emu->flags.no_tf = ACCESS_FLAG(F_TF);
+}
+
 static void save_guest_context(WOW64_CONTEXT* ctx, x64emu_t* emu)
 {
     CHECK_FLAGS(emu);
@@ -402,10 +423,10 @@ static void save_guest_context(WOW64_CONTEXT* ctx, x64emu_t* emu)
     ctx->Edi = R_EDI;
     ctx->Eip = R_RIP;
     ctx->EFlags = emu->eflags.x64;
+    ctx->Dr6 = emu->dr[6];
     box_to_fpu(ctx, emu);
 }
 
-#ifdef WOA
 void WowBox64_RaiseGuestException(x64emu_t* emu, EXCEPTION_RECORD* rec)
 {
     WOW64_CPURESERVED* cpu = NtCurrentTeb()->TlsSlots[WOW64_TLS_CPURESERVED];
@@ -413,12 +434,15 @@ void WowBox64_RaiseGuestException(x64emu_t* emu, EXCEPTION_RECORD* rec)
     save_guest_context((WOW64_CONTEXT*)(cpu + 1), emu);
     printf_log(LOG_DEBUG, "WOWBox64 guest exception 0x%08lx at %p\n", rec->ExceptionCode, rec->ExceptionAddress);
 
+#ifdef WOA
     NTSTATUS status = wow64_raise_exception(-1, rec);
+#else
+    NTSTATUS status = Wow64RaiseException(-1, rec);
+#endif
     if (NT_SUCCESS(status))
         status = NtContinue(entry_context, FALSE);
     RtlRaiseStatus(status);
 }
-#endif
 
 NTSTATUS WINAPI BTCpuResetToConsistentState(EXCEPTION_POINTERS* ptrs)
 {
@@ -429,15 +453,21 @@ NTSTATUS WINAPI BTCpuResetToConsistentState(EXCEPTION_POINTERS* ptrs)
     EXCEPTION_RECORD* rec = ptrs->ExceptionRecord;
     CONTEXT* ctx = ptrs->ContextRecord;
 
-    if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
-        void* addr = NULL;
-
-        if (rec->NumberParameters == 2 && rec->ExceptionInformation[0] == 1)
-            addr = ULongToPtr(rec->ExceptionInformation[1]);
-
-        if (addr && (getProtection((uintptr_t)addr) & PROT_DYNAREC)) {
-            unprotectDB((uintptr_t)addr, 1, 1); // unprotect 1 byte... But then, the whole page will be unprotected
+    int write_fault = rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && rec->NumberParameters == 2 && rec->ExceptionInformation[0] == 1;
+    if (write_fault) {
+        uintptr_t addr = rec->ExceptionInformation[1];
+        uint32_t prot = getProtection(addr);
+        if (prot & PROT_DYNAREC) {
+            unprotectDB(addr, 1, 1);
             NtContinue(ctx, FALSE);
+        } else if (prot & PROT_WRITE) {
+            // Another writer may have lifted our protection before we got here.
+            // The guest can also have made the page read-only since then.
+            MEMORY_BASIC_INFORMATION info;
+            if (NT_SUCCESS(NtQueryVirtualMemory(NtCurrentProcess(), (void*)addr, MemoryBasicInformation, &info, sizeof(info), NULL)) &&
+                info.State == MEM_COMMIT && !(info.Protect & PAGE_GUARD) &&
+                (info.Protect & (PAGE_READWRITE | PAGE_EXECUTE_READWRITE)))
+                NtContinue(ctx, FALSE);
         }
     }
 
@@ -454,6 +484,14 @@ NTSTATUS WINAPI BTCpuResetToConsistentState(EXCEPTION_POINTERS* ptrs)
             emu->regs[i].q[0] = (uint32_t)ctx->X[10 + i];
         emu->eflags.x64 = (uint32_t)ctx->X[26];
         R_RIP = x64pc ? x64pc : (uint32_t)ctx->X[27];
+        if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
+            if (x64pc) {
+                if (write_fault) adjustregs(emu, (void*)ctx->Pc);
+                adjust_arch(db, emu, ctx, x64pc);
+            }
+            rec->ExceptionAddress = ULongToPtr(R_EIP);
+            WowBox64_RaiseGuestException(emu, rec);
+        }
         save_guest_context(wctx, emu);
     }
 
@@ -465,7 +503,13 @@ NTSTATUS WINAPI BTCpuResetToConsistentState(EXCEPTION_POINTERS* ptrs)
 NTSTATUS WINAPI BTCpuSetContext(HANDLE thread, HANDLE process, void* unknown, WOW64_CONTEXT* ctx)
 {
     printf_log(LOG_DEBUG, "BTCpuSetContext(%p, %p, %p, %p)\n", thread, process, unknown, ctx);
-    return NtSetInformationThread(thread, ThreadWow64Context, ctx, sizeof(*ctx));
+    NTSTATUS status = NtSetInformationThread(thread, ThreadWow64Context, ctx, sizeof(*ctx));
+    // Reload the guest registers when the current thread resumes through NtContinue.
+    if (NT_SUCCESS(status) && RtlIsCurrentThread(thread)) {
+        WOW64_CPURESERVED* cpu = NtCurrentTeb()->TlsSlots[WOW64_TLS_CPURESERVED];
+        cpu->Flags |= WOW64_CPURESERVED_FLAG_RESET_STATE;
+    }
+    return status;
 }
 
 void WINAPI BTCpuSimulate(void)
@@ -499,6 +543,7 @@ void WINAPI BTCpuSimulate(void)
     R_GS = ctx->SegGs & 0xffff;
     R_SS = ctx->SegSs & 0xffff;
     emu->eflags.x64 = ctx->EFlags;
+    load_debug_registers(emu, ctx);
     emu->segs_offs[_FS] = calculate_fs();
     emu->win64_teb = (uint64_t)NtCurrentTeb();
 
@@ -533,19 +578,23 @@ NTSTATUS WINAPI BTCpuThreadInit(void)
     return STATUS_SUCCESS;
 }
 
-#ifdef WOA
-NTSYSAPI BOOLEAN WINAPI RtlIsCurrentThread(HANDLE thread);
-
 void WINAPI BTCpuThreadTerm(HANDLE thread, LONG exit_code)
 {
     if (RtlIsCurrentThread(thread)) {
+#ifndef WOA
+        OBJECT_BASIC_INFORMATION access;
+        if (NtQueryObject(thread, ObjectBasicInformation, &access, sizeof(access), NULL) ||
+            !(access.GrantedAccess & THREAD_TERMINATE))
+            return;
+#endif
         x64emu_t* emu = NtCurrentTeb()->TlsSlots[WOW64_TLS_EMU];
         NtCurrentTeb()->TlsSlots[WOW64_TLS_EMU] = NULL;
-        if (emu)
+        if (emu) {
+            setDebugRegisters(emu, (const uint64_t[8]){0});
             WinFree(emu);
+        }
     }
 }
-#endif
 
 void EmitInterruptionImpl(x64emu_t* emu, int code)
 {
@@ -620,6 +669,8 @@ void EmitInterruptionImpl(x64emu_t* emu, int code)
             R_FS = ctx->SegFs & 0xffff;
             emu->segs_offs[_FS] = calculate_fs();
             emu->eflags.x64 = ctx->EFlags;
+            RESET_FLAGS(emu);
+            load_debug_registers(emu, ctx);
         }
     } else {
         printf_log(LOG_DEBUG, "Unhandled x86 interrupt 0x%02x at %p\n", code, (void*)(uintptr_t)R_RIP);

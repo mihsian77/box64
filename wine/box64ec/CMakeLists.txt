@@ -26,7 +26,9 @@ add_library(box64ec SHARED
     box64ec_exception.c box64ec_callret.c box64ec_fastpath.c module.S ${BOX64EC_EXPORTS}
     "${BOX64_ROOT}/wine/common/crt.c"
     "${BOX64_ROOT}/wine/common/wrt.c"
+    "${BOX64_ROOT}/src/build_info.c"
     "${BOX64_ROOT}/src/custommem.c"
+    "${BOX64_ROOT}/src/libtools/hbreak.c"
     "${BOX64_ROOT}/src/emu/x64emu.c"
     "${BOX64_ROOT}/src/emu/x64compstrings.c"
     "${BOX64_ROOT}/src/emu/x64primop.c"
@@ -146,7 +148,9 @@ set_target_properties(box64ec PROPERTIES
     OUTPUT_NAME "box64ec"
 )
 
-if(NOT WOA)
+if(WOA)
+    target_sources(box64ec PRIVATE box64ec_profile.c)
+else()
     add_custom_command(TARGET box64ec POST_BUILD
         COMMAND "${Python3_EXECUTABLE}" "${BOX64_ROOT}/wine/override_wine_builtin.py"
             $<TARGET_FILE:box64ec>
