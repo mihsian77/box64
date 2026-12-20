@@ -69,3 +69,56 @@ jobs:
           name: wowbox64-${{ github.sha }}
           path: build/wowbox64-prefix/src/wowbox64-build/wowbox64.dll
           retention-days: 30
+
+  build-box64ec:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Resolve llvm-mingw
+        run: |
+          set -euo pipefail
+          TAG=20261202
+          PKG="llvm-mingw-${TAG}-ucrt-ubuntu-22.04-x86_64.tar.xz"
+          URL="https://github.com/mstorsjo/llvm-mingw/releases/download/${TAG}/${PKG}"
+          mkdir -p /opt/llvm-mingw
+          curl -fL "$URL" -o /tmp/llvm-mingw.tar.xz
+          tar -xJf /tmp/llvm-mingw.tar.xz -C /opt/llvm-mingw --strip-components=1
+          echo "/opt/llvm-mingw/bin" >> "$GITHUB_PATH"
+          /opt/llvm-mingw/bin/arm64ec-w64-mingw32-clang --version
+
+      - name: Configure Box64EC WOA
+        run: |
+          mkdir -p build-box64ec && cd build-box64ec
+          cmake .. \
+            -DARM64EC=ON \
+            -DWOW64=OFF \
+            -DWOA=ON \
+            -DARM_DYNAREC=ON \
+            -DNOBOX64=1 \
+            -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build box64ec
+        run: cd build-box64ec && make -j"$(nproc)" box64ec
+
+      # 防回归：Box64EC 产物必须是 ARM64EC 混合目标，且 dynarec 编入。
+      - name: Verify box64ec.dll
+        run: |
+          DLL="build-box64ec/box64ec-prefix/src/box64ec-build/box64ec.dll"
+          test -f "$DLL" || { echo "box64ec.dll not produced"; exit 1; }
+          /opt/llvm-mingw/bin/llvm-readobj --file-headers "$DLL" \
+            | grep -q 'IMAGE_FILE_MACHINE_ARM64EC (0xA641)' \
+            || { echo "not an ARM64EC PE DLL"; exit 1; }
+          strings "$DLL" | grep -q 'dynarec64_000' \
+            || { echo "dynarec not compiled in"; exit 1; }
+          ls -l "$DLL"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: box64ec-${{ github.sha }}
+          path: build-box64ec/box64ec-prefix/src/box64ec-build/box64ec.dll
+          retention-days: 30
