@@ -96,8 +96,8 @@ static int arch_build(dynarec_arm_t* dyn, int ninst, arch_build_t* arch, int noa
 {
     memset(arch, 0, sizeof(arch_build_t));
     // flags
-#ifdef BOX64EC
-    // Box64EC restarts ninst from its start, so record the native flags live at its entry
+#ifdef _WIN32
+    // The Windows exception handler needs the native flags live at instruction entry.
     uint8_t flags = dyn->insts[ninst].nat_flags_in;
     int normal_carry = dyn->insts[ninst].normal_carry_in;
 #else
@@ -286,7 +286,7 @@ void* populate_arch(dynarec_arm_t* dyn, void* p, size_t tot_sz)
 // NZCV V
 #define NZCV_V      28
 
-#if defined(BOX64EC) || defined(_WIN32)
+#ifdef _WIN32
 typedef ARM64_NT_CONTEXT arm_signal_context_t;
 #define PSTATE(p)   ((p)->Cpsr)
 #else
@@ -338,8 +338,7 @@ void adjust_arch(dynablock_t* db, x64emu_t* emu, arm_signal_context_t* p, uintpt
     if(has_entry && entry->flags)
         entry_flags = (arch_flags_t*)((uintptr_t)entry + sizeof(arch_arch_t));
     int deferred = entry_flags && entry_flags->defered;
-#ifdef BOX64EC
-    // Box64EC restarts the instruction and also needs its incoming native flags.
+#ifdef _WIN32
     flags = entry_flags;
 #else
     if(!has_entry)
