@@ -143,7 +143,7 @@ EXPORT int libbox64_init(void)
     my_context->fullpath = box_strdup(libbox64_host_path());
     my_context->box64path = box_strdup(libbox64_host_path());
     my_context->elfcap = 16;
-    my_context->elfs = (elfheader_t**)box_calloc(my_context->elfcap, sizeof(elfheader_t*));
+    my_context->elfs = (atomic_elfheader_t*)box_calloc(my_context->elfcap, sizeof(atomic_elfheader_t));
     my_context->elfsize = 1;
 
     libbox64_replace_self_handle();

@@ -25,6 +25,7 @@ typedef uint32_t ulong_t;
 
 
 typedef struct elfheader_s elfheader_t;
+typedef _Atomic(elfheader_t*) atomic_elfheader_t;
 typedef struct cleanup_s cleanup_t;
 typedef struct x64emu_s x64emu_t;
 typedef struct zydis_s zydis_t;
@@ -135,9 +136,9 @@ typedef struct box64context_s {
     size_t              stackalign;
     void*               stack;          // alocated stack
 
-    elfheader_t         **elfs;         // elf headers and memory
+    atomic_elfheader_t  *elfs;          // elf headers and memory, slots are atomic for lock-free readers
     int                 elfcap;
-    int                 elfsize;        // number of elf loaded
+    _Atomic int         elfsize;        // number of elf loaded
     int                 no_main_elf;    // running under libbox64: elfs[0] is reserved and always NULL
 
 

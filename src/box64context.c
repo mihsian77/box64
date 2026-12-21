@@ -345,7 +345,8 @@ void FreeBox64Context(box64context_t** context)
     FreeDictionnary(&ctx->versym);
 
     for(int i=0; i<ctx->elfsize; ++i) {
-        FreeElfHeader(&ctx->elfs[i]);
+        elfheader_t* head = ctx->elfs[i];
+        FreeElfHeader(&head);
     }
     box_free(ctx->elfs);
 
@@ -470,7 +471,7 @@ int AddElfHeader(box64context_t* ctx, elfheader_t* head) {
         // slot 0 is reserved for the (absent) main elf, so make sure it exists and is never used
         if (!ctx->elfs) {
             ctx->elfcap = 16;
-            ctx->elfs = (elfheader_t**)box_calloc(ctx->elfcap, sizeof(elfheader_t*));
+            ctx->elfs = (atomic_elfheader_t*)box_calloc(ctx->elfcap, sizeof(atomic_elfheader_t));
             ctx->elfsize = 1;
         } else if (ctx->elfsize < 1) {
             ctx->elfsize = 1;
@@ -480,15 +481,15 @@ int AddElfHeader(box64context_t* ctx, elfheader_t* head) {
     while(idx<ctx->elfsize && ctx->elfs[idx]) idx++;
     if(idx == ctx->elfsize) {
         if(idx==ctx->elfcap) {
-            // ctx->elfs is read without mutex_tls in hot paths (e.g. GetTLSPointer). Realloc
-            // in place could move the array and free the old block while a reader is still
-            // indexing it. Build a new array, publish it atomically, and leak the old block
-            // instead of freeing it, so stale readers keep seeing valid memory.
-            elfheader_t** newelfs = (elfheader_t**)box_calloc(ctx->elfcap + 16, sizeof(elfheader_t*));
-            if(ctx->elfs && ctx->elfcap)
-                memcpy(newelfs, ctx->elfs, sizeof(elfheader_t*) * ctx->elfcap);
+            // ctx->elfs is read without mutex_tls in hot paths (e.g. GetTLSPointer). Slots,
+            // array pointer and elfsize are atomic; publish the new array first, then fill
+            // the slot, then grow elfsize. Old arrays are never freed so readers that already
+            // loaded them keep seeing valid memory.
+            atomic_elfheader_t* newelfs = (atomic_elfheader_t*)box_calloc(ctx->elfcap + 16, sizeof(atomic_elfheader_t));
+            for(int i=0; ctx->elfs && i<ctx->elfcap; ++i)
+                newelfs[i] = ctx->elfs[i];
             ctx->elfcap += 16;
-            __atomic_store_n(&ctx->elfs, newelfs, __ATOMIC_RELEASE);
+            ctx->elfs = newelfs;
         }
         ctx->elfs[idx] = head;
         ctx->elfsize++;
