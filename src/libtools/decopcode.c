@@ -145,8 +145,10 @@ int decode_0f(uint8_t* addr, int idx, rex_t rex)
         case 0xA1:
         case 0xA9:
             return OPCODE_READ|OPCODE_STACK;
-        case 0x38:  //todo
-            return 0;
+        case 0x38:
+            nextop = addr[idx+1];
+            if(MODREG) return 0;
+            return (addr[idx]==0xF1)?OPCODE_WRITE:OPCODE_READ;    // movbe m, r
         case 0x3A:  //todo
             return 0;
     }
