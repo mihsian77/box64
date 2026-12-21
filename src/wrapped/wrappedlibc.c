@@ -2430,47 +2430,160 @@ EXPORT int my_statfs64(const char* path, void* buf)
 #ifdef ANDROID
 typedef int (*__compar_d_fn_t)(const void*, const void*, void*);
 
-static size_t qsort_r_partition(void* base, size_t size, __compar_d_fn_t compar, void* arg, size_t lo, size_t hi)
+static inline void* qsort_r_at(void* base, size_t size, size_t idx)
 {
-    void* tmp = alloca(size);
-    void* pivot = alloca(size);
-    memcpy(pivot, ((char*)base) + hi * size, size);
-    size_t i = lo;
-    for (size_t j = lo; j < hi; j++)
-    {
-        void* base_i = ((char*)base) + i * size;
-        void* base_j = ((char*)base) + j * size;
-        if (compar(base_j, pivot, arg) < 0)
-        {
-            memcpy(tmp, base_i, size);
-            memcpy(base_i, base_j, size);
-            memcpy(base_j, tmp, size);
-            i++;
-        }
-    }
-    void* base_i = ((char *)base) + i * size;
-    void* base_hi = ((char *)base) + hi * size;
-    memcpy(tmp, base_i, size);
-    memcpy(base_i, base_hi, size);
-    memcpy(base_hi, tmp, size);
-    return i;
+    return ((char*)base) + idx * size;
 }
 
-static void qsort_r_helper(void* base, size_t size, __compar_d_fn_t compar, void* arg, ssize_t lo, ssize_t hi)
+static void qsort_r_swap(void* base, size_t size, size_t i, size_t j, void* tmp)
 {
-    if (lo < hi)
+    if (i == j)
+        return;
+    char* a = (char*)qsort_r_at(base, size, i);
+    char* b = (char*)qsort_r_at(base, size, j);
+    if (tmp)
     {
-        size_t p = qsort_r_partition(base, size, compar, arg, lo, hi);
-        qsort_r_helper(base, size, compar, arg, lo, p - 1);
-        qsort_r_helper(base, size, compar, arg, p + 1, hi);
+        memcpy(tmp, a, size);
+        memcpy(a, b, size);
+        memcpy(b, tmp, size);
     }
+    else
+    {
+        for (size_t k = 0; k < size; k++)
+        {
+            char c = a[k];
+            a[k] = b[k];
+            b[k] = c;
+        }
+    }
+}
+
+static size_t qsort_r_median3(void* base, size_t size, __compar_d_fn_t compar, void* arg, size_t a, size_t b, size_t c)
+{
+    const void* va = qsort_r_at(base, size, a);
+    const void* vb = qsort_r_at(base, size, b);
+    const void* vc = qsort_r_at(base, size, c);
+    if (compar(va, vb, arg) < 0)
+    {
+        if (compar(vb, vc, arg) < 0)
+            return b;
+        return (compar(va, vc, arg) < 0) ? c : a;
+    }
+    if (compar(va, vc, arg) < 0)
+        return a;
+    return (compar(vb, vc, arg) < 0) ? c : b;
+}
+
+static void qsort_r_sift_down(void* base, size_t size, size_t root, size_t count, __compar_d_fn_t compar, void* arg, void* tmp)
+{
+    while (root < count / 2)
+    {
+        size_t child = root * 2 + 1;
+        if (child + 1 < count && compar(qsort_r_at(base, size, child), qsort_r_at(base, size, child + 1), arg) < 0)
+            child++;
+        if (compar(qsort_r_at(base, size, root), qsort_r_at(base, size, child), arg) >= 0)
+            break;
+        qsort_r_swap(base, size, root, child, tmp);
+        root = child;
+    }
+}
+
+static void qsort_r_heapsort(void* base, size_t size, __compar_d_fn_t compar, void* arg, size_t lo, size_t hi, void* tmp)
+{
+    size_t count = hi - lo;
+    for (size_t start = count / 2; start > 0; start--)
+        qsort_r_sift_down(qsort_r_at(base, size, lo), size, start - 1, count, compar, arg, tmp);
+    for (size_t end = count; end > 1; end--)
+    {
+        qsort_r_swap(base, size, lo, lo + end - 1, tmp);
+        qsort_r_sift_down(qsort_r_at(base, size, lo), size, 0, end - 1, compar, arg, tmp);
+    }
+}
+
+static void qsort_r_insertion(void* base, size_t size, __compar_d_fn_t compar, void* arg, size_t lo, size_t hi, void* tmp)
+{
+    for (size_t i = lo + 1; i < hi; i++)
+    {
+        size_t j = i;
+        while (j > lo && compar(qsort_r_at(base, size, j - 1), qsort_r_at(base, size, j), arg) > 0)
+        {
+            qsort_r_swap(base, size, j - 1, j, tmp);
+            j--;
+        }
+    }
+}
+
+static void qsort_r_introsort(void* base, size_t size, __compar_d_fn_t compar, void* arg, size_t lo, size_t hi, int depth, void* scratch)
+{
+    char* pivot = (char*)scratch;
+    char* tmp = pivot + size;
+    while (hi - lo > 16)
+    {
+        if (depth == 0)
+        {
+            qsort_r_heapsort(base, size, compar, arg, lo, hi, tmp);
+            return;
+        }
+        depth--;
+        size_t mid = lo + (hi - lo) / 2;
+        size_t pivot_idx = qsort_r_median3(base, size, compar, arg, lo, mid, hi - 1);
+        memcpy(pivot, qsort_r_at(base, size, pivot_idx), size);
+        size_t lt = lo;
+        size_t i = lo;
+        size_t gt = hi;
+        while (i < gt)
+        {
+            int c = compar(qsort_r_at(base, size, i), pivot, arg);
+            if (c < 0)
+            {
+                qsort_r_swap(base, size, i, lt, tmp);
+                i++;
+                lt++;
+            }
+            else if (c > 0)
+            {
+                gt--;
+                qsort_r_swap(base, size, i, gt, tmp);
+            }
+            else
+            {
+                i++;
+            }
+        }
+        size_t left_size = lt - lo;
+        size_t right_size = hi - gt;
+        if (left_size < right_size)
+        {
+            if (left_size > 1)
+                qsort_r_introsort(base, size, compar, arg, lo, lt, depth, scratch);
+            lo = gt;
+        }
+        else
+        {
+            if (right_size > 1)
+                qsort_r_introsort(base, size, compar, arg, gt, hi, depth, scratch);
+            hi = lt;
+        }
+    }
+    if (hi - lo > 1)
+        qsort_r_insertion(base, size, compar, arg, lo, hi, tmp);
 }
 
 static void qsort_r(void* base, size_t nmemb, size_t size, __compar_d_fn_t compar, void* arg)
 {
     if (nmemb < 2 || !size)
         return;
-    qsort_r_helper(base, size, compar, arg, 0, nmemb - 1);
+    int depth = 0;
+    for (size_t n = nmemb; n > 1; n >>= 1)
+        depth += 2;
+    void* scratch = (size <= (size_t)-1 / 2) ? malloc(size * 2) : NULL;
+    if (!scratch)
+    {
+        qsort_r_heapsort(base, size, compar, arg, 0, nmemb, NULL);
+        return;
+    }
+    qsort_r_introsort(base, size, compar, arg, 0, nmemb, depth, scratch);
+    free(scratch);
 }
 #endif
 
