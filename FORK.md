@@ -5,8 +5,8 @@
 ## 基线
 
 - 上游：`ptitSeb/box64` main
-- bionic 最后一次合入：`76a690cf6`
-- wow64 基线：`9d0e5b1c`
+- bionic 最后一次合入：`1c0a5df42`
+- wow64 基线：`1c0a5df42`
 - 上游 head 与本地基线的差距记在 `ci/upstream-baseline.json`，巡检 workflow 会更新它
 
 ## 分支
