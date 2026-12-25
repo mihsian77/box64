@@ -41,7 +41,11 @@ jobs:
           # BAD_SIGNAL 必须显式传。CMakeLists 里 option(BAD_SIGNAL) 排在
           # if(ANDROID) set(BAD_SIGNAL ON CACHE ...) 之前, 后者对已存在的 cache 条目
           # 是 no-op, 不传就落成 OFF。
-          cmake .. -DANDROID=1 -DARM_DYNAREC=ON -DBAD_SIGNAL=1 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$NDKC"
+          # 16K 页对齐显式传, 不吃 NDK 版本默认值: r27 及之前默认 4K 对齐,
+          # r28 起才默认 16K。16K 页设备的 loader 不收 4K 对齐的 ELF, 起不来。
+          cmake .. -DANDROID=1 -DARM_DYNAREC=ON -DBAD_SIGNAL=1 -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$NDKC" \
+            -DCMAKE_EXE_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384"
 
       - name: Build
         run: cd build && make -j"$(nproc)"
@@ -61,6 +65,24 @@ jobs:
             exit 1
           fi
           ls -l build/box64
+
+      # 防回归: 对齐没生效时构建照样成功, 只有 16K 页设备起不来才发现。
+      # readelf 逐个 LOAD 段查对齐, 不足 16K 直接红。
+      - name: Verify 16K page alignment
+        run: |
+          set -euo pipefail
+          found=0
+          for f in build/box64 build/libbox64.so; do
+            [ -f "$f" ] || continue
+            found=1
+            while read -r al; do
+              if [ $((al)) -lt $((0x4000)) ]; then
+                echo "LOAD segment alignment $al < 16K in $f"
+                exit 1
+              fi
+            done < <(readelf -lW "$f" | awk '/LOAD/ {print $NF}')
+          done
+          [ "$found" = 1 ] || { echo "no ELF artifact found"; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
