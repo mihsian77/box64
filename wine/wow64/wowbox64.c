@@ -33,7 +33,6 @@
 #include "hostext.h"
 #include "sysinfo.h"
 
-void adjustregs(x64emu_t* emu, void* pc);
 
 uintptr_t box64_pagesize = 4096;
 
@@ -500,7 +499,6 @@ NTSTATUS WINAPI BTCpuResetToConsistentState(EXCEPTION_POINTERS* ptrs)
         R_RIP = x64pc ? x64pc : (uint32_t)ctx->X[xRIP];
         if (rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
             if (x64pc) {
-                if (write_fault) adjustregs(emu, (void*)ctx->Pc);
                 adjust_arch(db, emu, ctx, x64pc);
                 if (emu->df) UpdateFlags(emu);
             }
