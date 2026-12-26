@@ -6068,9 +6068,8 @@ EXPORT int my_pidfd_getfd(x64emu_t* emu, int pidfd, int targetfd, unsigned int f
 }
 
 
-EXPORT int my_fsopen(x64emu_t* emu, const char* fs_name, unsigned int flags)
+EXPORT int my_fsopen(const char* fs_name, unsigned int flags)
 {
-    (void)emu;
 #if defined(SYS_fsopen)
     return syscall(SYS_fsopen, fs_name, flags);
 #elif defined(__NR_fsopen)
@@ -6083,9 +6082,8 @@ EXPORT int my_fsopen(x64emu_t* emu, const char* fs_name, unsigned int flags)
 #endif
 }
 
-EXPORT int my_fsconfig(x64emu_t* emu, int fs_fd, unsigned int cmd, const char* key, const void* value, int aux)
+EXPORT int my_fsconfig(int fs_fd, unsigned int cmd, const char* key, const void* value, int aux)
 {
-    (void)emu;
 #if defined(SYS_fsconfig)
     return syscall(SYS_fsconfig, fs_fd, cmd, key, value, aux);
 #elif defined(__NR_fsconfig)
@@ -6101,9 +6099,8 @@ EXPORT int my_fsconfig(x64emu_t* emu, int fs_fd, unsigned int cmd, const char* k
 #endif
 }
 
-EXPORT int my_fsmount(x64emu_t* emu, int fs_fd, unsigned int flags, unsigned int attr_flags)
+EXPORT int my_fsmount(int fs_fd, unsigned int flags, unsigned int attr_flags)
 {
-    (void)emu;
 #if defined(SYS_fsmount)
     return syscall(SYS_fsmount, fs_fd, flags, attr_flags);
 #elif defined(__NR_fsmount)
@@ -6117,9 +6114,8 @@ EXPORT int my_fsmount(x64emu_t* emu, int fs_fd, unsigned int flags, unsigned int
 #endif
 }
 
-EXPORT int my_fspick(x64emu_t* emu, int dfd, const char* path, unsigned int flags)
+EXPORT int my_fspick(int dfd, const char* path, unsigned int flags)
 {
-    (void)emu;
 #if defined(SYS_fspick)
     return syscall(SYS_fspick, dfd, path, flags);
 #elif defined(__NR_fspick)
@@ -6133,9 +6129,8 @@ EXPORT int my_fspick(x64emu_t* emu, int dfd, const char* path, unsigned int flag
 #endif
 }
 
-EXPORT int my_move_mount(x64emu_t* emu, int from_dfd, const char* from_path, int to_dfd, const char* to_path, unsigned int flags)
+EXPORT int my_move_mount(int from_dfd, const char* from_path, int to_dfd, const char* to_path, unsigned int flags)
 {
-    (void)emu;
 #if defined(SYS_move_mount)
     return syscall(SYS_move_mount, from_dfd, from_path, to_dfd, to_path, flags);
 #elif defined(__NR_move_mount)
@@ -6151,9 +6146,8 @@ EXPORT int my_move_mount(x64emu_t* emu, int from_dfd, const char* from_path, int
 #endif
 }
 
-EXPORT int my_mount_setattr(x64emu_t* emu, int dfd, const char* path, unsigned int flags, void* attr, size_t size)
+EXPORT int my_mount_setattr(int dfd, const char* path, unsigned int flags, void* attr, size_t size)
 {
-    (void)emu;
 #if defined(SYS_mount_setattr)
     return syscall(SYS_mount_setattr, dfd, path, flags, attr, size);
 #elif defined(__NR_mount_setattr)
