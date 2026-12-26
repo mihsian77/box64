@@ -20,13 +20,13 @@
 
 ## 补丁
 
-bionic 与 wow64 的移植补丁按 commit 逐笔导出，原件在 `patches/bionic/`、`patches/wow64/`，可直接 `git apply`。
+移植补丁以 commit 形式保留在 `bionic`、`wow64` 分支；`patches` 是旧归档分支，只留历史记录。
 
 覆盖三类：
 
-- ARM64 dynarec：CMP 小立即数折进 SUBS、32 位 CVTSI2SD 跳过舍入模式切换、自异或零化改用 MOVI
+- ARM64 dynarec：CMP 小立即数折进 SUBS、32 位 CVTSI2SD 跳过舍入模式切换、自异或零化改用 MOVI；POP/MOVS 存储故障后可重启、64 位 TLS 地址稳定
 - Android wrapper：SDL2 / gcrypt / aaudio / fluidsynth 等无版本号库映射，libandroid 的 android_res_* 解析接口
-- bionic 兼容：guest errno 跨 dynarec 块保真、剥掉 host 侧 PROT_EXEC、epoll 系列 maxevents 校验、x87 FPREM/FPREM1 状态位与部分余数
+- bionic / Windows 兼容：guest errno 跨 dynarec 块保真、剥掉 host 侧 PROT_EXEC、epoll 系列 maxevents 校验、x87 FPREM/FPREM1 状态位与部分余数
 
 ## 构建
 
@@ -62,4 +62,3 @@ cmake --build build --target wowbox64
 ## 已知限制
 
 - 未在真机验证，构建通过不代表运行通过
-- 上游 2026-12-07 那批 arm64 dynarec 重构（37 笔）尚未合入。上游已把 `sse_setround` 整段删除，合入时需要手工恢复五参定义与声明，否则本树的 CVTSI2SD 补丁会断
